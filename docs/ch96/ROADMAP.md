@@ -1,0 +1,416 @@
+# Minimig-AGA on Chameleon96 (`ch96`): port roadmap
+
+Draft 1, 2026-12-08. Branch `ch96`, created from `MiSTer` at `7251946` ("Add RTG hardware blitter (#307)").
+Fork: `Maverick-Shark/minimig-aga_mister`. Prepared with Claude Code.
+
+## Summary
+
+- **Goal:** run the Minimig-AGA MiSTer core on the Chameleon96. The board has no SDRAM; it has an add-on with two APS6404L PSRAM chips (8 MB + 8 MB) and 512 MB of HPS DDR3. The top 256 MiB of the DDR3 is reserved for the FPGA side, and 184 MiB of that are free for a core like Minimig.
+- **Hardest problem:** Chip RAM. The Amiga chip bus has no wait signal, so PSRAM must answer inside a fixed slot of 141 ns. A bare two-chip lockstep read takes 113 ns at 5x the Amiga clock, but a realistic controller leaves no margin at 5x. The port probably depends on running the PSRAM above its rated clock (6x, 170 MHz). This is decided at **Gate G1** (Step 3), before any large investment.
+- **Safety problem:** the DE10 DDR3 addresses (`0x20000000` and up) wrap onto Linux memory on a 512 MB controller. Four of the six Minimig DDR3 regions would write into Linux. DDR3 is therefore switched off until Step 8 (relocation plus a hardware address guard).
+- **Structure:** 14 steps (0-13), four gates (G1-G4). Every step has a three-part verification: **V1** static (scripted), **V2** dynamic (simulation, Quartus, measurement), **V3** independent (hardware or a reviewer who did not write the change).
+- **Done in this commit (Step 0):** the branch, this roadmap, and a verification kit (`docs/ch96/verify/`) that re-derives the key numbers and checks the roadmap against the sources. **No RTL was changed.** The authoring environment has no Quartus, no simulator and no board, so every step that needs them stays OPEN until a CI run or a hardware result is logged.
+- **Two decisions I made for you** (change them if you disagree): top-level entity literally `sys_top` (D1), and the Chameleon96 build as a guarded mode of the existing `sys/` (D2). Both have a fallback.
+
+## 1. Requirements and how they are read
+
+| # | Your request | Reading used | Where |
+|---|---|---|---|
+| R1 | Port the Minimig MiSTer (DE10-Nano) core to Chameleon96 | Same core, new board build, DE10 build unchanged | Steps 1-13 |
+| R2 | No SDRAM; PSRAM add-on with 2 x APS6404L (8 MB + 8 MB) | Replace the SDRAM side of the core with PSRAM | Steps 2-7 |
+| R3 | Example core Amstrad-PCW "uses PSRAM too, check psram module" | The PCW core's own RTL has no PSRAM (`pcw:PCW.sv` ties SDRAM off). The shared PSRAM module is `template:sys/psram/`, integrated by the **Amstrad CPC** core (`cpc:rtl/ram_bridge.sv`). That is the reference used. | Steps 3-4 |
+| R4 | Use the Chameleon96 template | `template/` (new) git submodule pinned at `284e9a9`: PSRAM stack, pin script, CI workflow | Steps 1, 4, 13 |
+| R5 | Keep `sys_top` as top-level entity | `TOP_LEVEL_ENTITY sys_top` in `Minimig_ch96.qsf` (D1). `Minimig.sdc` is written against `emu\|...` paths, which only stay valid if `sys_top` is the root. | Step 1 |
+| R6 | Keep the `sys` (DE10-Nano) modules | `sys/` stays in the tree and the DE10 build is unchanged; Chameleon96 differences sit behind `MISTER_CHAMELEON96` (D2) | Step 1 |
+| R7 | New branch `ch96` in maverick-shark/minimig-aga_mister | Created from `MiSTer` @ `7251946` (pushed with this commit) | Step 0 |
+| R8 | Create a roadmap | This file | Step 0 |
+| R9 | Three-step verification for each step | V1/V2/V3, defined in section 4 | all |
+
+"Chameleon69" in the request is read as Chameleon96 (the Project is named after the board).
+
+## 2. Baseline facts
+
+Everything here was re-read from the sources on 2026-12-07/08 unless marked "(project doc)". `docs/ch96/verify/check_roadmap.py` asserts the checkable ones.
+
+### 2.1 Repositories and pins
+
+| Short | Repo @ commit | Role |
+|---|---|---|
+| (this repo) | `Maverick-Shark/minimig-aga_mister` @ `7251946` | Source and target. Parents: `6ad3f7a` Release 20261205, `7f34ec6` warnings cleanup (#306), `7a138eb` RTG base commit (#304). |
+| `template:` | `teiram/Template_MiSTer_ch96` @ `284e9a9` | Chameleon96 framework variant, PSRAM stack, pins, CI workflow |
+| `cpc:` | `teiram/Amstrad_MiSTer_ch96` @ `5c80b58` | Reference PSRAM integration (`cpc:rtl/ram_bridge.sv`) |
+| `pcw:` | `teiram/Amstrad-PCW_MiSTer_ch96` @ `3138e4f` | Named in the request; no PSRAM in its core RTL |
+| `ts2068:` | `Maverick-Shark/TS2068_MiSTer`, branch `ch96` @ `1adf39e` | Your earlier port: `ts2068:TS2068_ch96.qsf` next to the DE10 `ts2068:TS2068.qsf`, one shared `ts2068:TS2068.sv`, top entity `ch96_top` |
+| `main:` | `teiram/Main_MiSTer_ch96` (project doc: `fdfef05`) | HPS application. Not cloned in this session. |
+| `dist:` | `shaeon/Distribution_MiSTer_ch96` (project doc: `8dd5437`) | SD image, `dist:sources.ini`, `update.sh` database |
+
+The memory-map project doc `claude/minimig-aga-memory-map.md` reviewed `7a138eb`. The fork head is three commits newer. The newest one adds the RTG hardware blitter, which has its own hard-coded DDR3 base (`RTG_DDR_WORD_BASE = 29'h04e00000`, byte `0x27000000`) in `rtl/rtg_blit.v`. The doc did not cover that.
+
+### 2.2 Chameleon96 facts the port depends on
+
+| Fact | Source |
+|---|---|
+| FPGA `5CSEBA6U19I7(N)`, UFBGA-484; DE10-Nano uses `5CSEBA6U23I7` (`sys/sys.tcl`). Same 5CSEBA6 class; block RAM 5,570 Kbit on both. | `template:Template_ch96.qsf`, project doc |
+| No FPGA oscillator: the 50 MHz reference comes from the HPS clock `h2f_user1_clk` | `cpc:Amstrad_ch96.sdc` |
+| Video: RGB565 LCD bus into a TDA19988 HDMI bridge programmed over HPS I2C2; audio: I2S; no analog video | `template:sys/ch96_top.sv`, `template:sys/pins_ch96.tcl` |
+| PSRAM add-on: two independent buses (own CLK, CE#, SIO0-3 each) wired through HPS loan I/O | `template:sys/ch96_top.sv` |
+| DDR3 512 MB, 16-bit. The top 256 MiB (`0x10000000-0x1FFFFFFF`) is a `no-map` reservation; Linux owns `0x00000000-0x0FFFFFFF`. | project doc `DDR_MAP.md` |
+| Layout of the reserved 256 MiB (`DDR_MAP.md`, section 24c): `0x10000000-0x1B800000` is the ao486 window and idle on every other core (184 MiB, the doc's "safe single block"); `0x1B800000-0x1BC00000` C64/PET disk shadow; `0x1BC00000-0x1C000000` ao486 slack; `0x1C000000-0x1D800000` core framebuffer of `MISTER_FB` arcade cores and base of `sdram_on_ddr`; `0x1D000000-0x1E7B8000` app/Linux framebuffer; `0x1E800000-0x20000000` scaler buffers, always live. Minimig stays inside the 184 MiB block. (`claude/minimig-de10-vs-chameleon96.md` quotes 208 MB below the framebuffers; the stricter figure is used.) | `DDR_MAP.md` |
+| The FPGA reaches DDR3 through F2SDRAM ports whose address is a 64-bit **word** address; a 512 MiB controller keeps only 26 bits of it. Anything at byte `0x20000000` and above wraps onto the lower 512 MiB. | `DDR_MAP.md`, "Addressing contract" |
+| Quartus 17.0.x is mandatory; CI uses `raetro/quartus:17.0` and refuses an RBF with negative setup slack | `template:Readme.md` |
+| Releases are named `Minimig_<YYYYMMDD>_ch96.rbf`; the distribution ignores RBFs without `_ch96` | `DOCUMENTACION_microSD.md` |
+
+Erratum for `DDR_MAP.md`: in the addressing contract, "bases >= 0x4000000 words (2 GiB of bytes)" should read 512 MiB (`0x4000000 x 8 = 0x20000000`). The rule itself is right.
+
+### 2.3 Minimig memory architecture (what has to be replaced)
+
+- `Minimig.sv` is the `emu` module. `sdram_ctrl ram1` runs on `clk_114` (113.5 MHz) and is slaved to the 7 MHz phase `c1`. `ddram_ctrl ram2` serves Fast RAM, RTG video memory and friends over DDR3. `chipdma_arb` merges the chipset bus with the Akiko/CDTV DMA, hands it to `sdram_ctrl` (`arb_chip_*`) and sends DMA aimed at Zorro RAM down the DDR3 path (`dma_ddr_*`).
+- `rtl/sdram_ctrl.v` is a 16-state slot (`sdram_state`, 4 bits) restarted on each rising edge of `c1` (about 141 ns). The chipset has priority and has **no ready signal**: the request is taken in state 0, `chipRD` is captured in state 9, `chip48_1`, `chip48_2` and `chip48_3` in 11, 13 and 15 (the 64-bit AGA fetch), `chipRD2` in 11. CPU reads are served in free slots as 4-word cache-line fills (pulses in states 7, 9, 11, 13). Only the CPU port has a ready signal (`ramready`). The CPU cache `cpu_cache_new` lives inside `sdram_ctrl`.
+- External-RAM window: 8 MB (Chip 2 MB at 0, HRTmon/Action Replay at 0x200000-0x2FFFFF, Slow RAM at 0x400000, extended ROM at 0x600000, Kickstart at 0x780000); at most 5.5 MB is real data. On Chameleon96 two PSRAM chips in lockstep hold it in 4 MB per chip (project doc).
+- DDR3 users: `rtl/ddram_ctrl.v` (every address is prefixed `{3'b001, ra_next}`, i.e. byte `0x20000000+`), `rtl/rtg_blit.v` (`RTG_DDR_WORD_BASE`), `rtl/drive_sounds.v` (`DS_BASE = 10'h09E`), `rtl/A2065/a2065_ddr3_mailbox.v` (`DDR3_BASE = 29'h03FE0000`), and the scaler base in `sys/sys_top.v` (`RAMBASE 32'h20000000`; the Chameleon96 framework uses `32'h1E800000`).
+- Clocks: one PLL `pll` (50 MHz reference, fractional) makes `clk_114` and `clk_sys` (28.375160 MHz PAL). PAL/NTSC switching writes only the fractional multiplier through `pll_cfg` (PAL 343817200, NTSC 702807747) and the resulting loss of lock resets the core.
+- The Minimig `emu` does not use `LFB_*`, `CLK_100M` or `clk_50m` (checked by grep). It uses `MISTER_FB`/`MISTER_FB_PALETTE` (RTG framebuffer).
+- Constraints: `Minimig.sdc` names the hierarchy from the root `sys_top` (52 `emu|` paths on 29 lines, no `sys_top|`). That only works while `sys_top` is the top-level entity (D1).
+- Simulation: `rtl/sim/system/` (Verilator + GHDL full system with `sdram_model.sv` and `ddr3_model.sv`, `run_tests.sh` with `t_ar` and `t_hrt` on CPU 0 and 3), `rtl/sim/rtg_blit`, `rtl/sim/rtg_ddr`, `rtl/sim/sdram`, `rtl/sim/cache`, `rtl/sim/chipset`, `rtl/A2065/sim`.
+
+### 2.4 The PSRAM stack (`template:sys/psram/`)
+
+- `template:sys/psram/psram.sv`: one controller per chip. QPI mode, write `02h`, read `EBh`, read capture on both edges of a phase-stepped capture clock. A read result arrives about 5 clocks after the frame ends (`DRAIN`); `LEAN=2` plus the CPC `FAST_PATH` bridge brings a byte read from 26 to 20 clocks (bare frame: 16).
+- `template:sys/psram/psram_cal3.sv`: finds the centre of the common capture eye of both chips. `template:sys/psram/psram_dps.sv`: drives the PLL dynamic phase shift ports. `template:sys/psram/psram_place.tcl` and `template:sys/psram/psram_place_check.tcl`: fixed placement of the pad registers and a post-flow check.
+- The core needs: a PLL with C0 core clock, C1 `clk_ram` (guidance: at most 144 MHz), C2 `clk_cap` with dynamic phase shift; `scanclk` = the 50 MHz reference; `init = ~pll_locked`; core reset and loader wait held until `cal_done`.
+- The template README reports that PSRAMTest ran at up to 192 MHz with a good placement of the pad registers, and at 176 MHz after one bad fit (common eye 0x18 against 0x14 steps): both above the 144 MHz guidance. The chip ratings are 144 MHz for APS6404L-SQN (1.8 V) and 133 MHz at 3.0 V (109 MHz at 3.3 V) for APS6404L-3SQR (project doc); check the marking on the module.
+- Rules learned on the board (template README): cold power-on and core reload leave the chips in different modes, so test both; any bridge self-check that takes the chips must hold the core in reset; keep the core's non-memory RTL identical to stock.
+
+## 3. Decisions
+
+| # | Decision | Default | Fallback | Closed at |
+|---|---|---|---|---|
+| D1 | Top-level entity | **Literal `sys_top`**: in `MISTER_CHAMELEON96` mode the `sys_top` module takes the Chameleon96 pad ports and the body of `template:sys/ch96_top.sv`; DE10-only ports become internal nets. `emu` stays directly under the root, so the 52 `emu\|` paths in `Minimig.sdc` and `psram_place` paths of the form `emu:emu\|psram:...` work without a prefix (the template's `-entity sys_top` HPS assignments are entity-based and valid in both modes). | Template style (`ch96_top` wrapping an unchanged-by-us `sys_top`, as `cpc:`, `pcw:` and `ts2068:` do). Cost: SDC collections need a `*emu\|` or `sys_top\|` prefix. | Step 1 |
+| D2 | How `sys/` and the template coexist | DE10 `sys/` stays; its Chameleon96 deltas (listed in Appendix C.2) are added behind `` `ifdef MISTER_CHAMELEON96 ``. The template is a submodule used for `template:sys/pins_ch96.tcl`, `template:sys/psram/` and the CI workflow only. A drift check compares our guarded blocks with the template files. | Mount the template as `sys/` (loses the DE10 build) | Step 1 |
+| D3 | PSRAM topology and clock | Two chips in **lockstep** (chip 1 = high byte, chip 2 = low byte), SCLK = a multiple of `clk_sys` chosen from 5x (141.9 MHz), 6x (170.3 MHz), 7x (198.6 MHz) with measured data | One chip per access (too slow for Chip RAM); scope reductions F1-F4 (section 6) | **G1** (Step 3) |
+| D4 | DDR3 map | Relocate into `0x10000000-0x1A00FFFF` (Appendix A); add a hardware address guard; Fast RAM = Zorro III 128 MB or Zorro II 8 MB (256/384 MB do not fit); translate the RTG base inside the core so the Amiga driver stays unchanged | Patch the Amiga RTG driver instead | Step 8 |
+| D5 | PAL/NTSC and the PLL | One fractional `altera_pll` with outputs `clk_114`, `clk_sys`, `clk_ram`, `clk_cap` (dynamic phase shift) plus today's `pll_cfg` reconfiguration; a lock loss resets the core and re-runs PSRAM init and calibration | Two PLLs with a clock-domain crossing (+2-3 clocks of latency); integer-N PLL (PAL about -6 ppm, NTSC about -400 ppm) | Step 2 |
+| D6 | Features absent on the board | Keep the config string identical to upstream and hide items with `status_menumask`: analog video, SD-card SPI, USER_IO (MIDI/UART pins, SNAC, MT32-pi). HPS UART stays. A2065 keeps working through the DDR3 mailbox. | | Step 10 |
+| D7 | Release | `releases/Minimig_<YYYYMMDD>_ch96.rbf` from the template's reusable workflow (`revision: Minimig_ch96`, `core: Minimig`, as `cpc:.github/workflows/ch96.yaml` does; optional inputs `branch`, `upstream`, `upstream_branch`); `[Minimig]` entry in `dist:sources.ini`; the core name in `CONF_STR` stays `Minimig` (the HPS application is believed to special-case the core by this name; to be confirmed in Step 9, `main:` was not cloned) | | Step 13 |
+| D8 | Evidence | Every V result is logged in `docs/ch96/verify/LOG.md` with the commit it was run on. A step is DONE only with V1, V2 and V3 all PASS. | | all |
+
+## 4. Verification protocol
+
+Every step ends with three checks of different kinds. I read "three-step verification" this way (assumption A5); if you meant something else, only the text of section 4 and the V labels change.
+
+| Check | Question | Typical tools | Run-on tag |
+|---|---|---|---|
+| **V1 static** | Do the files, names, constants and derived numbers say what the plan says? Deterministic, no simulator needed. | Python scripts in `docs/ch96/verify/`, `git`, grep | `[SBX]` |
+| **V2 dynamic** | Does it behave? | Verilator/GHDL simulation `[SIM]`; Quartus 17.0.x compile, timing and fitter reports `[QRT]`; other CI runs (ARM build of the HPS application, release workflow) `[CI]`; a measurement on the board `[HW]` | `[SIM]` `[QRT]` `[CI]` `[HW]` |
+| **V3 independent** | Does someone or something else, on different ground, get the same answer? | The Chameleon96 board `[HW]`; a reviewer who did not write the change and sees code and claims but not conclusions `[REV]` | `[HW]` `[REV]` |
+
+Rules: no check may be skipped as "not applicable"; if the tool for a tag is not available, the step stays OPEN. A failed check blocks the step. After a fix, re-run all three checks if the fix touched the step's files. Results go into `docs/ch96/verify/LOG.md` (date, step, check, command or job, commit, result). Where each tag can run today:
+
+| Tag | Available in the authoring session | Plan |
+|---|---|---|
+| `[SBX]` | Yes (Python 3.13, git) | runs anywhere |
+| `[SIM]` | No (no Verilator, GHDL or iverilog installed) | CI job `sim` (new, Step 1) or a developer machine |
+| `[QRT]` | No (no Quartus) | the template's reusable workflow with `raetro/quartus:17.0` |
+| `[CI]` | No (GitHub Actions) | the repository workflows; the ARM cross-build of `main:` |
+| `[HW]` | No | you, or another Chameleon96 owner |
+| `[REV]` | Yes (a separate reviewer agent) | also a human reviewer for RTL steps |
+
+## 5. Roadmap
+
+Run-on tags: `[SBX]` sandbox, `[SIM]` simulator, `[QRT]` Quartus, `[CI]` other CI run, `[HW]` board, `[REV]` independent review. `(new)` after a path means the file does not exist yet.
+
+| Step | Title | Status |
+|---|---|---|
+| 0 | Baseline, branch, roadmap, verification kit | DONE when LOG.md shows V1-V3 PASS |
+| 1 | Chameleon96 project plumbing and `sys_top` build mode (framework only) | OPEN |
+| 2 | Clock plan: single PLL with PSRAM clocks | OPEN |
+| 3 | PSRAM feasibility spike, **Gate G1** | OPEN |
+| 4 | Production lockstep PSRAM engine and calibration bridge | OPEN |
+| 5 | `psram_ctrl`, a drop-in for `sdram_ctrl` | OPEN |
+| 6 | Memory map in PSRAM, ROM and boot path, reset gating | OPEN |
+| 7 | Full-system simulation on PSRAM, **Gate G2** | OPEN |
+| 8 | DDR3 relocation and address guard | OPEN |
+| 9 | `Main_MiSTer_ch96` coordination | OPEN |
+| 10 | Video, audio and I/O on Chameleon96 | OPEN |
+| 11 | Timing closure and resource budget, **Gate G3** | OPEN |
+| 12 | Hardware bring-up ladder, **Gate G4** | OPEN |
+| 13 | Release, distribution, maintenance | OPEN |
+
+The status column is informational; `LOG.md` is authoritative.
+
+### Step 0 — Baseline, branch, roadmap, verification kit
+
+- **Goal:** a branch to work in, a plan every later step can be checked against, and scripts that keep the plan honest.
+- **Changes:** branch `ch96`; `docs/ch96/ROADMAP.md`; `docs/ch96/verify/check_roadmap.py`, `ddr_map_check.py`, `psram_budget.py`, `README.md`, `LOG.md` (all new).
+- **Depends on:** none.
+- **Exit criteria:** V1-V3 PASS and logged; branch pushed.
+- **V1 static [SBX]:** `python3 -I docs/ch96/verify/check_roadmap.py` passes: step blocks complete, every path exists (or is marked `(new)`), source facts match, other-repo facts match when the clones are present.
+- **V2 dynamic [SBX]:** `ddr_map_check.py` and `psram_budget.py --check` pass: the hard-coded DDR3 constants equal the DE10 table, the proposed map is inside the free window without overlaps or wrap, and the timing numbers quoted from the project doc are reproduced from the frame model.
+- **V3 independent [REV]:** a reviewer agent that did not write the roadmap checks its factual claims against the repositories and reports unsupported or wrong statements; each finding is fixed or logged.
+
+### Step 1 — Chameleon96 project plumbing and `sys_top` build mode (framework only)
+
+- **Goal:** milestone M1: an RBF that loads on the board with the framework alive (HPS link, menu, OSD, scaler, HDMI, audio path). The Amiga is held in reset, memory is stubbed and DDR3 is switched off (quarantine).
+- **Changes:** `Minimig_ch96.qpf`, `Minimig_ch96.qsf` (new): top entity `sys_top`, device `5CSEBA6U19I7`, macro `MISTER_CHAMELEON96=1` (the name the template and `cpc:Amstrad_ch96.qsf` use) plus the existing `MISTER_FB` macros, sources `template/sys/pins_ch96.tcl` and `ch96/hps_ch96.tcl`; `Minimig_ch96.sdc` (new: the framework part adapted from `cpc:Amstrad_ch96.sdc`, because the template drops `sys/sys_top.sdc`, plus the re-rooted exceptions of `Minimig.sdc`); `.gitmodules` and `template` (new, submodule at `284e9a9`); `ch96/hps_ch96.tcl` (new: the three `-entity sys_top` HPS_LOCATION lines of `template:sys/hps_ch96.tcl` and its `build_id.tcl` pre-flow script, without the template's `sys.qip` and `ch96_top.sv`); `ch96/sys_ch96.qip` (new: `sys/sys.qip` file list without `sys_top.sdc`); guarded Chameleon96 deltas in `sys/sys_top.v`, `sys/emu_ports.vh`, `sys/sysmem.sv`, `sys/pll_hdmi/pll_hdmi_0002.v` (Appendix C.2); `Minimig.sv` ties off memory, holds reset and gates DDR3 under the macro; `.github/workflows/ch96.yaml` (new, calls the template's reusable workflow).
+- **Depends on:** Step 0.
+- **Exit criteria:** DE10 `Minimig.qsf` unchanged and its build unchanged; `Minimig_ch96` builds an RBF; the RBF shows the Minimig menu on the board.
+- **V1 static [SBX]:** `docs/ch96/verify/check_ch96_project.py` (new): `Minimig.qsf` identical to the baseline; `Minimig_ch96.qsf` has the planned top entity, device and macros; every `-to` name in `template:sys/pins_ch96.tcl` is a port of `sys_top` in ch96 mode and every ch96 port has a pin; the file closure exists and no module name is defined twice; with the macro off, the guarded files preprocess to the baseline text; with it on, the guarded blocks equal the template's deltas (drift check).
+- **V2 dynamic [QRT]:** CI builds `Minimig_ch96` (map, fit, assemble) with Quartus 17.0.x: 0 errors, RBF produced; a post-map Tcl (new) confirms `emu` is a direct child of the top and every `emu|` SDC collection matches at least one node; the DE10 revision still builds with resource counts equal to the baseline run.
+- **V3 independent [HW]:** HW-0: load the RBF from the menu; the Minimig OSD menu appears over HDMI and navigates with keyboard or joystick; the core name is recognised by the HPS application.
+
+### Step 2 — Clock plan: single PLL with PSRAM clocks
+
+- **Goal:** one PLL that delivers `clk_114`, `clk_sys`, `clk_ram` and a phase-steppable `clk_cap`, keeps PAL/NTSC switching, and resets the core cleanly on lock loss.
+- **Changes:** `rtl/pll_ch96.qip` and `rtl/pll_ch96/` (new, an `altera_pll` IP with fractional VCO multiplier, four outputs, dynamic phase shift ports and `reconfig` ports; the DE10 `pll` stays and each build instantiates its own PLL through `ifdef` in `Minimig.sv`); `Minimig_ch96.sdc` clock groups and `false_path` from `clk_cap`; reset sequencing (`init = ~locked`).
+- **Depends on:** Step 1.
+- **Exit criteria:** frequencies as planned (Appendix B.2); PAL/NTSC toggling re-locks; the spike question in section 6 (K3) is answered.
+- **V1 static [SBX]:** `docs/ch96/verify/check_pll_plan.py` (new): reads the generated PLL parameters and recomputes each output from `f_ref/N x (M + K/2^32) / C`; asserts clk_sys 28.375160 MHz (PAL) and 28.636364 MHz (NTSC), `clk_114` = 4x, `clk_ram` = R x, VCO in range, and that the plan equals the table printed by `psram_budget.py`.
+- **V2 dynamic [QRT]:** the IP generates in Quartus 17.0.2 with fractional mode, dynamic phase shift and reconfiguration together; `report_clocks` lists all four outputs at the planned frequencies; the simulation model `rtl/sim/system/sim_lib/pll_sim.sv` is extended and the PAL/NTSC reconfiguration sequence is simulated.
+- **V3 independent [HW]:** a diagnostic counter (frequency of `clk_sys` and `clk_ram` against the 50 MHz reference over 1 s, shown through the OSD info line or an LED code) shows the exact ratio; 20 PAL/NTSC toggles re-lock every time and reset the core.
+
+### Step 3 — PSRAM feasibility spike (Gate G1)
+
+- **Goal:** answer "can PSRAM serve Chip RAM?" with measured data before building the controller.
+- **Changes:** `docs/ch96/verify/psram_budget.py` (exists); `rtl/sim/psram_lat/` (new: latency testbench using `template:sys/psram/sim/aps6404l_model.sv`); a PSRAM test revision `Minimig_ch96_psramtest` (new) with macro `CH96_PSRAM_SPIKE`: two template `psram` instances in lockstep, `psram_cal3`, a pattern/address/random memory tester and a hex overlay, with the Amiga held in reset.
+- **Depends on:** Step 2.
+- **Gate G1 criteria**, evaluated at each candidate SCLK (5x, 6x, 7x):
+  1. calibration passes with a common eye of at least 0.25 T on at least 20 cold power-ups and 20 core reloads;
+  2. a 24 h memory test shows zero errors (walking ones, address-in-address, random);
+  3. the budget with the **measured** controller overhead leaves at least +10 ns on the chipset 16-bit read and +20 ns on the AGA 64-bit fetch, and the CPU-port read either meets 106 ns or the early-start mitigation of section 6 (F2) is shown feasible;
+  4. after a 30 min thermal soak the eye is still at least 0.2 T; the chip marking (SQN or 3SQR) and ambient temperature are recorded.
+  If no SCLK passes, the decision goes to you with options F1-F4 (section 6).
+- **V1 static [SBX]:** `psram_budget.py --check` passes; the table in Appendix B is regenerated from the script and committed; `docs/ch96/verify/deadlines.py` (new) re-derives the three deadlines (106, 141 and 211 ns) from `rtl/sdram_ctrl.v` (request state, capture states 9/11/13/15, the 16-state slot at `clk_114`) and from the CPU bus wrapper and reports any difference from the project doc, which is where the numbers come from today; the criteria above are encoded in `docs/ch96/verify/check_g1.py` (new), which evaluates a measurements file and prints PASS or FAIL per criterion.
+- **V2 dynamic [SIM]:** the latency testbench measures clocks from request to valid data for 16-bit and 64-bit reads and 16-bit writes with the template engine at `LEAN` 0, 1, 2 and checks them against the `extra` values used in the budget (0, 4, 10); data integrity over random traffic; reload case with `START_QPI=1`.
+- **V3 independent [HW]:** run the PSRAM test revision on the board at each candidate SCLK and record eye width, errors, temperature and chip marking in `docs/ch96/verify/g1_measurements.csv` (new). A second person or board repeats at least the 6x run if available.
+
+### Step 4 — Production lockstep PSRAM engine and calibration bridge
+
+- **Goal:** the PSRAM side of the memory system: two chips driven in lockstep with calibration, init, reload handling and error counters.
+- **Changes:** `rtl/psram/psram_lockstep.sv` (new: reuses two template `psram` instances if G1 allows, otherwise a new minimal-latency engine); `rtl/psram/psram_bridge.sv` (new: calibration owns the ports while busy, retry on a failed sweep, `cal_done`, self-check counters); `Minimig_ch96.qsf` adds `QIP_FILE template/sys/psram/psram.qip` (in the `_ch96.qsf` only, so the DE10 build never sees it) and sources `files_ch96.qip` (new, plain Tcl: sources `template/sys/psram/psram_place.tcl` and calls `psram_place` with the full hierarchical instance paths; with `sys_top` as root they start at `emu:emu\|`, not at `sys_top:sys_top\|` as in the template's example); the pinned LABs come from one good fit in PSRAMTest, so they are re-derived if they collide with the Minimig placement.
+- **Depends on:** Step 3 (G1 passed).
+- **Exit criteria:** engine passes its testbench and the 24 h memory test on the board.
+- **V1 static [SBX]:** `docs/ch96/verify/check_psram_paths.py` (new): instance paths in `files_ch96.qip` match instance names in the RTL; the register names the placement script pins (`pp`, `pn`, `ce_q`, `sio_q`, `oe_q`) still exist in `template:sys/psram/psram.sv`; no duplicate module names; `CHIPS=2`.
+- **V2 dynamic [SIM]:** `rtl/sim/psram_engine/tb_lockstep_engine.sv` (new): one million random byte/word/64-bit reads and byte-masked writes against a scoreboard with chip pad delays; cold start (SPI path) and reload (`START_QPI=1`); a failed first sweep triggers a retry; reset in the middle of a frame.
+- **V3 independent [HW]:** the Step 3 memory test with the production engine: 24 h, zero errors, 20 cold starts and 20 reloads all calibrate; `template:sys/psram/psram_place_check.tcl` prints per-chip read-capture skew (the template documents about 1.2-1.3 ns when pinned) and passes.
+
+### Step 5 — `psram_ctrl`, a drop-in for `sdram_ctrl`
+
+- **Goal:** replace the SDRAM pin side of `rtl/sdram_ctrl.v` while keeping its contract to the rest of the core: chipset priority and fixed capture instants, CPU read cache with snooping, write buffer with forwarding, `ramready`.
+- **Changes:** `rtl/psram_ctrl.sv` (new, same chip and CPU ports as `sdram_ctrl`, Appendix C.1; keeps `cpu_cache_new`); `Minimig.sv` instantiates it as `ram1` under the macro; `Minimig_ch96.sdc` re-derives the multicycle exceptions that assumed `clk_114 : clk_sys = 4 : 1`.
+- **Depends on:** Step 4.
+- **Exit criteria:** deadline assertions hold over a long randomized run; trace equivalence with the SDRAM controller.
+- **V1 static [SBX]:** `docs/ch96/verify/check_ctrl_ports.py` (new): port names, widths and directions on the chip and CPU sides equal `sdram_ctrl`; the slot table in the file header equals the `psram_budget.py` output for the chosen ratio; every SDC exception that mentions `emu|ram1|*` has a written justification.
+- **V2 dynamic [SIM]:** (a) assertions that every chip read is valid before the instants where `sdram_ctrl` captured (states 9, 11, 13, 15 converted to ns) over 10 million randomized slots with CPU writes forwarded; (b) a forwarding test modelled on `rtl/sim/sdram/tb_sdram_fwd.sv`; (c) `rtl/sim/cache/tb_cache_snoop.sv` passes unchanged; (d) trace equivalence: identical stimulus into `sdram_ctrl` + `sdram_model.sv` and into `psram_ctrl` + PSRAM model gives identical sequences of `chipRD`, `chip48`, `chipRD2`, `cpuRD`, `ramready` at the sampling instants.
+- **V3 independent [REV]:** a reviewer who did not write `psram_ctrl.sv` audits it against the behavioural contract of `sdram_ctrl.v` with a checklist in `docs/ch96/verify/review_psram_ctrl.md` (new): chip priority, write-buffer semantics, forwarding window, cache snoop, reset and `init_done`, no dependency on SDRAM refresh.
+
+### Step 6 — Memory map in PSRAM, ROM and boot path, reset gating
+
+- **Goal:** the 8 MB external-RAM window lives in the PSRAM pair; ROM upload works; the core waits for calibration.
+- **Changes:** `Minimig.sv` joins `cal_done` to `reset` and `io_wait` (the loader-wait of `hps_io`); the 8 MB window to PSRAM word-address function (4 M words, high byte on chip 1, low byte on chip 2); the decoders in `rtl/memory_router.v`, `rtl/minimig_bankmapper.v` and `rtl/chipdma_arb.v` stay as they are; diagnostic status bits (calibration state, error counters) on the OSD info line; `docs/ch96/memory_map.md` (new).
+- **Depends on:** Steps 1, 5.
+- **Exit criteria:** ROM upload and readback pass in simulation; Kickstart boots to the insert-disk screen on the board.
+- **V1 static [SBX]:** `docs/ch96/verify/check_psram_map.py` (new): a Python model of the decoders swept over Amiga addresses for Chip 0.5/1/2 MB, Slow 0-1.5 MB, 256/512 KB Kickstart, extended ROM, Action Replay, HRTmon; asserts one PSRAM word per distinct byte, all inside the 8 MB window, and that the upload addresses (`0x780000`, `0x7C0000`, `0x600000`, `0x280000`, `0x210000`) land on the expected rows.
+- **V2 dynamic [SIM]:** CPU-halted write of a 512 KB image and chip-bus readback compare; the core stays in reset and `io_wait` stays high until `cal_done`; a mid-run PLL lock loss re-runs calibration and the core restarts.
+- **V3 independent [HW]:** HW-2: upload a Kickstart through the HPS application without a hang, reach the insert-disk screen, and read the Chip RAM size from a system-information tool.
+
+### Step 7 — Full-system simulation on PSRAM (Gate G2)
+
+- **Goal:** the whole core, with the real CPUs, on the PSRAM model produces the same results as on the SDRAM model.
+- **Changes:** `rtl/sim/system/psram_model.sv` (new, two `aps6404l_model` instances behind the pad interface); `rtl/sim/system/build.sh` option `PSRAM=1`; a CI job `sim` (new) that installs Verilator and GHDL and runs the tests.
+- **Depends on:** Steps 5, 6.
+- **Exit criteria (G2):** all tests pass on both backends; chip-bus traces equal.
+- **V1 static [SBX]:** `docs/ch96/verify/check_sim_manifest.py` (new): the test list in `rtl/sim/system/run_tests.sh` equals the baseline plus the new tests; `tb_top.sv` instantiates both PSRAM chips; no test has been disabled.
+- **V2 dynamic [SIM]:** `run_tests.sh` prints ALL PASSED on SDRAM and on PSRAM. Today it runs `t_ar` (Action Replay) and `t_hrt` (HRTmon) on CPU 0 (fx68k) and CPU 3 (TG68K), 300 ms of simulated time each. Two tests are added: `rtl/sim/system/asm/t_bpl.s` (new: AGA 64-bit bitplane fetch of a known pattern from Chip RAM) and `rtl/sim/system/asm/t_chipmem.s` (new: Chip and Slow RAM fill and verify by CPU and blitter). `tb_top.sv` gets a trace option that logs every chip-bus read (time, address, data), and `rtl/sim/system/trace_cmp.py` (new) compares the SDRAM and PSRAM logs: same addresses, same data. A boot to the insert-disk screen needs a Kickstart ROM, which cannot be put in CI; it is the manual check in Step 6 V3.
+- **V3 independent [REV]:** the CI `sim` job on a clean checkout and a re-run by a reviewer produce the same results; a waveform review of the first 100 us (init, calibration, first accesses).
+
+### Step 8 — DDR3 relocation and address guard
+
+- **Goal:** every DDR3 access of the core lands in the free window; nothing can reach Linux memory.
+- **Changes:** `rtl/ddr_map.vh` (new, the only place with DDR3 bases, guarded by the macro); `rtl/ddram_ctrl.v` (region decode and prefix), `rtl/rtg_blit.v` (`RTG_DDR_WORD_BASE`), `rtl/drive_sounds.v` (`DS_BASE`), `rtl/A2065/a2065_ddr3_mailbox.v` (`DDR3_BASE`); a window guard in `ddram_ctrl` that blocks any address outside the map, returns ready, and sets a sticky error bit; the RTG framebuffer base output (`FB_BASE`) is translated so the Amiga driver stays unchanged; Fast RAM menu limits (D4). DDR3 quarantine from Step 1 is lifted here.
+- **Depends on:** Step 1 (simulation part), Step 6 (hardware part).
+- **Precondition [HW]:** before the first DDR3 access from this core on the board, `cat /proc/iomem` shows the `no-map` reservation at `0x10000000-0x1FFFFFFF` (the project doc points at a comment "Linux capped at 464MB" in `main:video.cpp` that would say otherwise).
+- **Exit criteria:** simulations pass with the new map and the guard; Linux survives a full Fast RAM and RTG exercise on the board.
+- **V1 static [SBX]:** `ddr_map_check.py` extended: no DE10 constant remains in the RTL (`{3'b001, ra_next}`, `29'h04e00000`, `10'h09E`, `29'h03FE0000`), `ddr_map.vh` is the only definition, the guard is instantiated, and the printed new constants equal the ones in the source.
+- **V2 dynamic [SIM]:** `rtl/sim/rtg_ddr`, `rtl/sim/rtg_blit`, `rtl/A2065/sim` and the system tests pass with the new map; `ddr3_model.sv` gets window assertions (any access outside fails the test); a negative test forces a bad address and shows it blocked and flagged.
+- **V3 independent [HW]:** an Amiga-side memory test over all Fast RAM and RTG video memory, drive sounds and the shared folder; afterwards Linux is healthy (`dmesg` clean, `md5sum` of a 64 MB file in `/tmp` equal before and after, `/proc/iomem` shows the reservation as documented).
+
+### Step 9 — `Main_MiSTer_ch96` coordination
+
+- **Goal:** the HPS application agrees with the core on every DDR3 address and menu.
+- **Changes (in `main:`, not in this repo):** shared-folder, drive-sound and A2065 addresses (still DE10 values per the project doc); the Fast RAM menu (add 128 MB Zorro III, remove 256/384 MB); any SDRAM-presence or size check that the Minimig support code or the config string depends on (the board never reports SDRAM); the RTG driver base if D4 falls back to patching the driver.
+- **Depends on:** Step 8.
+- **Exit criteria:** a pull request or branch in `main:` (your fork or teiram's) builds and works with the Step 8 RBF.
+- **V1 static [SBX]:** a script greps the `main:` tree for every DE10 base (`0x27000000`, `0x27800000`, `0x27FF4000`, `0x1FF00000`, `0x28000000`, `0x30000000`) and lists each hit with file and line; the expected result after the change is none or a compile-time conditional.
+- **V2 dynamic [CI]:** the ARM cross-build of the `main:` branch passes; the diff is limited to constants and menu entries.
+- **V3 independent [HW]:** shared-folder listing works; floppy drive sounds play; the Fast RAM menu offers only valid sizes; the A2065 setup opens with a USB Ethernet adapter.
+
+### Step 10 — Video, audio and I/O on Chameleon96
+
+- **Goal:** everything the user sees, hears and touches works through the framework, and nothing in the menu points at hardware the board lacks.
+- **Changes:** `status_menumask` masking of analog-video, MIDI/UART-pin, SNAC and MT32-pi entries (D6); confirm `VGA_SCALER = FB_EN` and the RTG framebuffer path with the relocated base; the 74.25 MHz pixel-clock framework variant; audio through the I2S path.
+- **Depends on:** Steps 1, 8.
+- **Exit criteria:** PAL and NTSC, scandoubler and scaler modes, RTG at 8/16/24/32 bpp, Paula audio, CD audio and drive sounds all work on the board.
+- **V1 static [SBX]:** `docs/ch96/verify/check_conf_str.py` (new): lists every config-string entry with its hardware dependency and asserts each absent-hardware entry is masked in ch96 mode; no reference to `SDRAM_*`, `USER_IO` or `SD_*` remains outside guards.
+- **V2 dynamic [QRT]:** timing reports for the video and audio clock domains are clean; the pixel clock and audio clocks appear as planned in `report_clocks`.
+- **V3 independent [HW]:** HDMI picture and mode switching in PAL and NTSC; RTG screen modes; audio from Paula, CD-DA and drive sounds; USB keyboard, mouse and joystick.
+
+### Step 11 — Timing closure and resource budget (Gate G3)
+
+- **Goal:** a build that meets timing in all Quartus models and fits with margin.
+- **Changes:** `Minimig_ch96.sdc` completed (the `emu|` exceptions of `Minimig.sdc`; the PSRAM rules of `template:sys/psram/README.md` item 6: a false path from the capture clock `clk_cap`, and a setup-2/hold-1 multicycle from the core clock to `clk_ram` only if the bridge uses level-held strobes, as `cpc:Amstrad_ch96.sdc` does for its CPU strobes, plus a false path to the calibration clock detector as in the CPC); placement script hook; fitter seeds (the DE10 build already needs `SEED 24` and `PLACEMENT_EFFORT_MULTIPLIER 8.0`).
+- **Depends on:** Steps 5, 6, 8, 10.
+- **Exit criteria (G3):** no negative slack in any clock at the slow models; resource use below the budget (ALMs 85 %, M10K 80 %); three seeds all clean.
+- **V1 static [SBX]:** `docs/ch96/verify/check_sdc.py` (new): every collection in both SDC files resolves in the CI log (non-empty), every exception has a comment, and the resource table parsed from the Quartus report is under the budget.
+- **V2 dynamic [QRT]:** full CI compile; the template workflow refuses to publish an RBF with negative setup slack; the timing summary is archived; three seeds.
+- **V3 independent [HW]:** the timing-clean RBF repeats rungs HW-2 and HW-3 (Step 12) on silicon.
+
+### Step 12 — Hardware bring-up ladder (Gate G4)
+
+- **Goal:** the core works on the board, repeatably, for people other than the author.
+- **Rungs:** HW-0 framework alive (Step 1); HW-1 PSRAM calibration and 24 h memory test (Steps 3-4); HW-2 Kickstart reaches the insert-disk screen; HW-3 ADF boot with sound, keyboard and mouse; HW-4 AGA title or demo for 30 min without glitches (64-bit fetch); HW-5 Fast RAM, RTG (P96), hard-disk image, optional CD32/CDTV; HW-6 soak: 8 h stress, 20 cold boots, 20 resets, PAL/NTSC toggles.
+- **Depends on:** Steps 6, 8, 10, 11.
+- **Exit criteria (G4):** all rungs pass twice and are reproduced by a second person.
+- **V1 static [SBX]:** `docs/ch96/verify/check_log.py` (new): `LOG.md` has a row per rung with the RBF's sha256, the commit and the date, and none is missing.
+- **V2 dynamic [HW]:** every rung repeated after a cold power-off with a different SD card or RBF seed.
+- **V3 independent [HW]:** a second board owner reproduces HW-2 to HW-4 with the released RBF and logs the results.
+
+### Step 13 — Release, distribution, maintenance
+
+- **Goal:** users install it with `update.sh`; maintainers can keep it current.
+- **Changes:** `releases/Minimig_<YYYYMMDD>_ch96.rbf` through the CI; `[Minimig]` entry in `dist:sources.ini` (`repo = Maverick-Shark/Minimig-AGA_MiSTer`, `branch = ch96`); README section for the port; a documented upstream procedure (merge `MiSTer` into `ch96`, or rebase; open question 5; hot spots: `Minimig.sv`, `sys/`, `rtl/ddram_ctrl.v`, `rtl/rtg_blit.v`); template bump policy.
+- **Depends on:** Step 12.
+- **Exit criteria:** a clean install picks up the core; the CI workflow works (manual and push triggers; nightly only from the default branch); a dry-run merge is clean outside the documented hot spots.
+- **V1 static [SBX]:** a script checks the RBF name against the pattern the distribution's `dist:tools/build_db.py` accepts, the `dist:sources.ini` stanza syntax, the workflow YAML and the README links.
+- **V2 dynamic [CI]:** the workflow runs end to end (submodule bump, build, timing gate, RBF commit) and the DE10 revision still builds.
+- **V3 independent [HW]:** install through the distribution's installer on a clean SD card, run `update.sh`, find Minimig in `_Computer`, boot it; a dry-run merge of the latest upstream `MiSTer` is reviewed.
+
+## 6. Gates, critical path and risks
+
+| Gate | After | Question | If it fails |
+|---|---|---|---|
+| G1 | Step 3 | Can PSRAM meet the Amiga chip-bus deadlines at a calibratable clock? | Decide among F1-F4 |
+| G2 | Step 7 | Does the whole core on PSRAM behave exactly like on SDRAM in simulation? | Fix before any hardware time is spent on Steps 11-12 |
+| G3 | Step 11 | Does it meet timing and fit? | Reduce features, seeds, floorplanning |
+| G4 | Step 12 | Does it work on real boards for other people? | Back to the failing step |
+
+Critical path: 0, 1, 2, 3 (G1), 4, 5, 6, 7 (G2), 11 (G3), 12 (G4), 13. Steps 8, 9 and 10 can run in parallel after Step 1 and join before Step 11.
+
+Fallbacks if G1 fails (to be chosen by you, not by me):
+
+- **F1** run PSRAM faster (7x), accepting a smaller eye and a thermal limit;
+- **F2** start CPU reads early (the CPU bus bridge grants the CPU about 70 ns before its slot, project doc): this would relax the 106 ns CPU deadline; it needs a simulation against the real CPU wrapper timing;
+- **F3** predictive prefetch for sequential DMA streams (bitplane, copper, audio) into BRAM line buffers; a large design change;
+- **F4** reduced profile: at most 256 KB Chip RAM in block RAM (about 417 KB of block RAM is free) with ROM and other RAM in PSRAM through the CPU port, which has a ready signal; OCS-class only.
+
+| Risk | Likelihood / impact | Mitigation | Step |
+|---|---|---|---|
+| K1 PSRAM too slow for Chip RAM | high / high | G1 first; F1-F4 | 3 |
+| K2 PSRAM above its rated clock is fragile (temperature, chip lot) | high / medium | eye margin and thermal criteria; record chip marking | 3, 12 |
+| K3 Fractional PLL + dynamic phase shift + reconfiguration may not be allowed together in Quartus 17.0.2. Intel's AN 661 describes fractional-PLL reconfiguration for 28 nm devices, and the template's phase-shift step is 1/8 of the VCO period; I found no statement that all three can be enabled together on Cyclone V, and none that forbids it. | medium / high | spike in Step 2; fallbacks in D5 | 2 |
+| K4 DE10 DDR3 addresses wrap into Linux memory | certain until Step 8 / high | DDR3 quarantine from Step 1, hardware guard in Step 8 | 1, 8 |
+| K5 Timing closure (the DE10 build already needs seed 24 and effort 8.0) | medium / high | multiple seeds, placement script, SDC review | 11 |
+| K6 Guarded `sys/` drifts from the template (nightly bumps) | medium / medium | drift check script, pinned submodule, gated bumps | 1, 13 |
+| K7 No Quartus, simulator or board in the authoring session | certain / medium | CI jobs `sim` and `ch96`; steps stay OPEN until logged | all |
+| K8 Upstream moves fast (3 commits in 2 days, one touching the DDR3 path) | high / medium | upstream policy (open question 5); re-run the Step 8 checks after each upstream merge | 13 |
+| K9 `main:` divergences | medium / medium | Step 9 script and review | 9 |
+| K10 PSRAM mode left over from a previous core | medium / medium | cold and reload tests (template rule) | 4, 12 |
+| K11 Kickstart ROMs cannot be redistributed | certain / low | tests use an open replacement or your local ROM | 7 |
+| K12 The chip-bus deadlines (106, 141 and 211 ns) are taken from the project doc and were not re-derived from the RTL in this session | medium / high | `docs/ch96/verify/deadlines.py` (new) in Step 3 V1; measured margins at G1 | 3 |
+
+## 7. Assumptions and open questions
+
+Assumptions made without asking (A1-A6): A1 "Chameleon69" means Chameleon96. A2 The PSRAM reference core is the Amstrad CPC one, not PCW. A3 D1 literal reading (see below). A4 The DE10 build must keep working. A5 "Three-step verification" means V1/V2/V3 as defined in section 4. A6 Nobody checks in during the session, so decisions are taken with a default and a fallback.
+
+Open questions (none blocks Step 1):
+
+1. **D1:** do you want the literal `sys_top` top (default; more work, keeps `Minimig.sdc`) or the template's `ch96_top` as in your TS2068 port (less work, SDC prefixes)?
+2. **D3:** may the PSRAM run above its rated clock if the data supports it?
+3. **D4:** is Fast RAM limited to Zorro III 128 MB or Zorro II 8 MB acceptable? Do you want Zorro II RAM in PSRAM (the upper half of each chip is free) rather than DDR3?
+4. **Hardware:** who runs the `[HW]` checks, and is there a second board for V3?
+5. **Upstream policy:** merge or rebase `MiSTer` into `ch96`? The template's reusable workflow merges an `upstream` branch nightly (a conflict stops the run), which fits a merge policy. GitHub runs scheduled workflows only from the default branch, so a `ch96` branch needs push or manual triggers, or a different default branch, for nightly builds.
+
+## Appendix A: DDR3 map
+
+Generated by `python3 -I docs/ch96/verify/ddr_map_check.py`.
+
+**DE10 bases on a 512 MiB controller (26-bit word address):**
+
+| Region | DE10 byte base | Controller sees | Lands in |
+|---|---|---|---|
+| A2065 board RAM + mailbox | `0x1FF00000` | `0x1FF00000` | scaler buffers (always live) |
+| RTG video memory | `0x27000000` | `0x07000000` | Linux memory |
+| Drive sounds | `0x27800000` | `0x07800000` | Linux memory |
+| Shared folder buffer | `0x27FF4000` | `0x07FF4000` | Linux memory |
+| Zorro III RAM, 128 MB | `0x28000000` | `0x08000000` | Linux memory |
+| Zorro II Fast RAM (8 MiB) | `0x30000000` | `0x10000000` | free window (by accident) |
+| Zorro III RAM, 256 MB | `0x30000000` | `0x10000000` | the whole 256 MiB reservation: C64/ao486 areas, framebuffers and scaler buffers |
+
+**Proposed ch96 map (inside `0x10000000-0x1B7FFFFF`):**
+
+| Region | Byte range | Size | New RTL constant |
+|---|---|---|---|
+| Zorro III RAM, 128 MB | `0x10000000-0x17FFFFFF` | 128 MiB | (decoder, Step 8) |
+| Zorro II Fast RAM (8 MiB) | `0x18000000-0x187FFFFF` | 8 MiB | (decoder, Step 8) |
+| RTG video memory | `0x19000000-0x197FFFFF` | 8 MiB | `RTG_DDR_WORD_BASE = 29'h03200000` |
+| Drive sounds | `0x19800000-0x19BFFFFF` | 4 MiB | `DS_BASE = 10'h066` |
+| Shared folder buffer | `0x19FF4000-0x19FF5FFF` | 8 KiB | (decoder, Step 8) |
+| A2065 board RAM + mailbox | `0x1A000000-0x1A00FFFF` | 64 KiB | `DDR3_BASE = 29'h03400000` |
+
+Total 148.07 MiB of the 184 MiB window.
+
+## Appendix B: PSRAM timing budget
+
+Generated by `python3 -I docs/ch96/verify/psram_budget.py` (PAL; `--ntsc` for NTSC). Model: read frame = 2 command + 6 address + 6 wait + data clocks, data = 2 clocks per byte per chip; `ideal` adds 0 clocks, `lean` adds 4 (the CPC fast path: byte read 20 clocks against a bare frame of 16), `v3` adds 10 (the template default: 26 clocks). Deadlines are from the project doc and are re-derived in Step 3.
+
+### B.1 Margin in ns (positive = data is early enough)
+
+| Case | Deadline | SCLK 5x (141.9 MHz) | 6x (170.3 MHz) | 7x (198.6 MHz) |
+|---|---|---|---|---|
+| CPU 16-bit read, lockstep, ideal | 106 ns | -7 | +12 | +25 |
+| CPU 16-bit read, lockstep, lean | 106 ns | -35 | -11 | +5 |
+| Chipset 16-bit read, lockstep, ideal | 141 ns | +28 | +47 | +60 |
+| Chipset 16-bit read, lockstep, lean | 141 ns | 0 | +24 | +40 |
+| Chipset 16-bit read, one chip, lean | 141 ns | -14 | +12 | +30 |
+| AGA 64-bit fetch, lockstep, ideal | 211 ns | +56 | +82 | +100 |
+| AGA 64-bit fetch, lockstep, lean | 211 ns | +28 | +58 | +80 |
+| AGA 64-bit fetch, one chip, lean | 211 ns | -29 | +11 | +40 |
+
+Reading (lean, lockstep): at 5x there is no margin on the chipset read (0 ns) and the CPU read misses by 35 ns; 6x gives +24 ns on the chipset read and +58 ns on the AGA fetch but still misses the CPU read by 11 ns, which an early start (F2) would have to cover; 7x (198.6 MHz) meets all three, but it is above the 192 MHz the template reached on PSRAMTest.
+
+The CPC core, the only proven integration, runs its PSRAM at 128 MHz. At that clock a lean lockstep controller misses the chipset read by 15 ns, and even an ideal one misses the CPU read by 19 ns (the script prints this column).
+
+Minimum SCLK for a lockstep read, from the script: CPU read (106 ns): 151 MHz ideal, 189 MHz lean, 245 MHz with the template default (`v3`); chipset read (141 ns): 114, 142 and 184 MHz.
+
+### B.2 Single-PLL plans (PAL; VCO range 600-1434 MHz assumed for the -I7 grade, to be confirmed in Step 2)
+
+| R = SCLK / clk_sys | VCO (MHz) | C_sys / C_114 / C_ram | DPS step | Steps per `clk_ram` period |
+|---|---|---|---|---|
+| 5 | 1135.01 | 40 / 10 / 8 | 110 ps | 64 |
+| 6 | 681.00 | 24 / 6 / 4 | 184 ps | 32 |
+| 6 | 1021.51 | 36 / 9 / 6 | 122 ps | 48 |
+| 6 | 1362.01 | 48 / 12 / 8 | 92 ps | 64 |
+| 7 | 794.50 | 28 / 7 / 4 | 157 ps | 32 |
+
+## Appendix C: Integration points
+
+### C.1 Ports of `rtl/sdram_ctrl.v` that `psram_ctrl` must keep
+
+System: `sysclk`, `c_7m`, `reset_n`, `cache_rst`, `cache_inhibit`, `cpu_cache_ctrl[3:0]`, `dcache_sw_en`. Chip side: `chipAddr[24:1]`, `chipL`, `chipU`, `chipRW`, `chipDMA`, `chipWR[15:0]`, `chipRD[15:0]`, `chip48[47:0]`, `chip32`, `chipWR2[15:0]`, `chipRD2[15:0]`. CPU side: `cpuAddr[24:1]`, `cpuCS`, `cpustate[1:0]`, `cpuL`, `cpuU`, `cpuWR[15:0]`, `cpuRD[15:0]`, `ramready`. The SDRAM pins (`sd_*`) are replaced by the PSRAM pad interface.
+
+### C.2 Chameleon96 deltas of the framework (template versus the fork's `sys/`)
+
+| File | Delta |
+|---|---|
+| `sys/sys_top.v` | `clk_50m` output from the HPS clock; PSRAM and PSRAM2 ports; fan PWM and the Chameleon LED mapping; scaler `RAMBASE 32'h1E800000`; OSD colour parameter; combinational audio outputs; `CLK_100M` into `emu`; `LFB_*` removed; in D1 mode also the pad ports and the body of `template:sys/ch96_top.sv` |
+| `sys/emu_ports.vh` | `LFB_*` inputs removed; `CLK_100M` and the PSRAM ports added |
+| `sys/sysmem.sv` | `clk_50m` / `h2f_user1_clk` |
+| `sys/pll_hdmi/pll_hdmi_0002.v` | pixel clock 74.25 MHz instead of 148.5 MHz (counter settings change with it) |
+| `sys/sys.qip` | `sys_top.sdc` is not included in the Chameleon96 build |
+| `sys/arcade_video.v`, `sys/hps_io.sv` | differences exist but are not needed by Minimig (arcade DDR3 base; a template-version lag in `hps_io`) |
+
+## Appendix D: Sources
+
+- Repositories as in section 2.1; `template:Readme.md`, `template:sys/psram/README.md`, `template:sys/ch96_top.sv`, `cpc:Amstrad_ch96.qsf`, `cpc:Amstrad_ch96.sdc`, `ts2068:TS2068_ch96.qsf`.
+- Project docs: `DDR_MAP.md`, `DOCUMENTACION_microSD.md`, `claude/minimig-de10-vs-chameleon96.md`, `claude/minimig-aga-memory-map.md`.
+- Intel, AN 661 "Implementing Fractional PLL Reconfiguration with Altera PLL and Altera PLL Reconfig IP Cores": https://www.intel.com/content/www/us/en/docs/programmable/683640/current/design-considerations.html
+- APS6404L datasheets (rated clocks): see the project doc `claude/minimig-de10-vs-chameleon96.md`.

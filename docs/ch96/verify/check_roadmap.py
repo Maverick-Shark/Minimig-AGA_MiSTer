@@ -1,0 +1,473 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""check_roadmap.py -- V1 (static) check of docs/ch96/ROADMAP.md      [SBX]
+
+Keeps the roadmap honest.  It checks
+
+  A  structure: steps 0..N in order, labelled bullets, V1/V2/V3 each with a
+     run-on tag, "Depends on" names only lower steps, gates, ids, tables
+  B  every `path` written in backticks exists, or sits in a clause marked
+     "(new)".  A prefix (template: cpc: pcw: ts2068:) means another clone;
+     those paths are skipped when the clone is not on this machine
+  C  facts about the baseline commit, read with `git show <rev>:<file>`, so
+     later commits on the branch do not change the answer
+  D  facts about the other repositories (skipped when the clone is absent)
+  E  the appendices against the output of ddr_map_check.py and
+     psram_budget.py
+
+Usage:  python3 -I docs/ch96/verify/check_roadmap.py [--repo DIR]
+            [--roadmap FILE] [--baseline REV] [--clone NAME=DIR]... [--quiet]
+Exit 0 when nothing failed.  Pure Python 3 and git, no other dependency.
+"""
+import argparse
+import datetime
+import os
+import re
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+BASELINE = "7251946"
+PINS = {"template": "284e9a9", "cpc": "5c80b58", "pcw": "3138e4f", "ts2068": "1adf39e"}
+CLONE_DEFAULTS = {
+    "template": ["/home/claude/teiram/template_mister_ch96", "../template_mister_ch96"],
+    "cpc": ["/home/claude/teiram/amstrad_mister_ch96", "../amstrad_mister_ch96"],
+    "pcw": ["/home/claude/teiram/amstrad-pcw_mister_ch96", "../amstrad-pcw_mister_ch96"],
+    "ts2068": ["/home/claude/maverick/ts2068_ch96", "../ts2068_ch96"],
+}
+NO_CLONE_PREFIXES = {"main", "dist"}           # named in the roadmap, never cloned here
+OWNERS = ("Maverick-Shark/", "teiram/", "shaeon/", "MiSTer-devel/")      # GitHub owner/repo names
+PROJECT_DOCS = {"DDR_MAP.md", "DOCUMENTACION_microSD.md", "claude/minimig-aga-memory-map.md",
+                "claude/minimig-de10-vs-chameleon96.md"}                 # live in the claude.ai Project
+EXTERNAL = {"update.sh"}                                                  # on the SD card, not in a repo
+KNOWN_EXT = {"v", "sv", "vh", "vhd", "py", "md", "qsf", "qpf", "sdc", "qip", "tcl", "yaml", "yml",
+             "sh", "csv", "json", "ini", "rbf", "cpp", "s", "do", "txt", "c", "h"}
+V2_TAGS = {"SBX", "SIM", "QRT", "CI", "HW"}
+V3_TAGS = {"HW", "REV"}
+STEP_RE = re.compile(r"^### Step (\d+) \u2014 (.+)$", re.M)
+
+
+class Res:
+    def __init__(self, quiet):
+        self.quiet, self.passed, self.failed, self.skipped = quiet, 0, 0, 0
+
+    def ok(self, cond, msg):
+        cond = bool(cond)
+        self.passed += cond
+        self.failed += not cond
+        if not cond or not self.quiet:
+            print(("PASS  " if cond else "FAIL  ") + msg)
+        return cond
+
+    def skip(self, msg):
+        self.skipped += 1
+        if not self.quiet:
+            print("SKIP  " + msg)
+
+    def section(self, title):
+        if not self.quiet:
+            print("\n== " + title)
+
+
+def git(repo, *args, check=True):
+    p = subprocess.run(["git", "-C", repo] + list(args), capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
+    if check and p.returncode:
+        raise RuntimeError("git %s failed: %s" % (" ".join(args), p.stderr.strip()))
+    return p
+
+
+def is_ancestor(repo, rev):
+    return git(repo, "merge-base", "--is-ancestor", rev, "HEAD", check=False).returncode == 0
+
+
+def run_script(name, *args):
+    p = subprocess.run([sys.executable, "-I", os.path.join(HERE, name)] + list(args),
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return p.returncode, p.stdout
+
+
+# --------------------------------------------------------------------------- A
+def block_of(text, m, heads, i):
+    end = heads[i + 1].start() if i + 1 < len(heads) else len(text)
+    nxt = re.search(r"^## ", text[m.end():end], re.M)
+    return text[m.end(): m.end() + nxt.start()] if nxt else text[m.end():end]
+
+
+def check_structure(text, r):
+    r.section("A. structure")
+    heads = list(STEP_RE.finditer(text))
+    nums = [int(m.group(1)) for m in heads]
+    r.ok(len(nums) >= 2 and nums == list(range(len(nums))),
+         "steps are numbered 0..%d in order, no gaps" % (len(nums) - 1))
+    blocks = {int(m.group(1)): (m.group(2), block_of(text, m, heads, i)) for i, m in enumerate(heads)}
+    labels = [("Goal", r"^- \*\*Goal:\*\*"),
+              ("Changes or Rungs", r"^- \*\*(?:Changes|Rungs)\b[^*\n]*:\*\*"),
+              ("Depends on", r"^- \*\*Depends on:\*\*"),
+              ("Exit or Gate criteria", r"^- \*\*(?:Exit criteria|Gate G\d criteria)")]
+    for n, (title, body) in sorted(blocks.items()):
+        miss = [name for name, rx in labels if not re.search(rx, body, re.M)]
+        tags = [re.search(r"^- \*\*V%d (?:static|dynamic|independent) \[(\w+)\]:\*\*" % k, body, re.M)
+                for k in (1, 2, 3)]
+        miss += ["V%d" % (k + 1) for k, t in enumerate(tags) if not t]
+        r.ok(not miss, "Step %d has all labelled bullets%s" % (n, " (missing: %s)" % ", ".join(miss) if miss else ""))
+        if all(tags):
+            t1, t2, t3 = (t.group(1) for t in tags)
+            r.ok(t1 == "SBX" and t2 in V2_TAGS and t3 in V3_TAGS,
+                 "Step %d verification tags: V1 [%s] (must be SBX), V2 [%s], V3 [%s] (HW or REV)" % (n, t1, t2, t3))
+        dep = re.search(r"^- \*\*Depends on:\*\*(.*)$", body, re.M)
+        if dep:
+            ds = [int(x) for x in re.findall(r"\b(\d+)\b", dep.group(1))]
+            good = ("none" in dep.group(1).lower()) if n == 0 else (ds and all(d < n for d in ds))
+            r.ok(good, "Step %d depends only on lower steps (%s)" % (n, dep.group(1).strip()[:50]))
+    # step table in section 5
+    sec5 = text[text.index("## 5. Roadmap"):text.index("### Step 0")]
+    rows = re.findall(r"^\| (\d+) \| (.+?) \| (.+?) \|$", sec5, re.M)
+    r.ok([int(x[0]) for x in rows] == nums, "the step table in section 5 lists exactly the step headings")
+    r.ok(all(x[2].strip() == "OPEN" for x in rows if x[0] != "0") and rows and rows[0][2].startswith("DONE when"),
+         "no step except Step 0 is marked as anything but OPEN, and Step 0 is conditional")
+    # gates
+    gates = re.findall(r"^\| G(\d) \| Step (\d+) \|", text, re.M)
+    r.ok([g[0] for g in gates] == [str(i + 1) for i in range(len(gates))] and len(gates) >= 3,
+         "gates G1..G%d are numbered in order" % len(gates))
+    for g, s in gates:
+        r.ok(int(s) in blocks and ("Gate G%s" % g) in blocks[int(s)][0],
+             "Gate G%s sits after Step %s and that step heading says so" % (g, s))
+    # ids
+    for prefix, name in (("R", "requirement"), ("D", "decision"), ("K", "risk")):
+        ids = [int(x) for x in re.findall(r"^\| %s(\d+)[ |]" % prefix, text, re.M)]
+        r.ok(ids and ids == list(range(1, len(ids) + 1)),
+             "%s ids %s1..%s%d are contiguous and unique" % (name, prefix, prefix, len(ids)))
+    # tables
+    bad, lines, i = [], text.splitlines(), 0
+    while i < len(lines):
+        if lines[i].startswith("|"):
+            j = i
+            while j < len(lines) and lines[j].startswith("|"):
+                j += 1
+            cols = {len(re.split(r"(?<!\\)\|", ln.strip())) - 2 for ln in lines[i:j]}
+            if len(cols) != 1:
+                bad.append(i + 1)
+            i = j
+        else:
+            i += 1
+    r.ok(not bad, "every table row has as many cells as its header (bad tables start at lines %s)" % bad)
+    return blocks
+
+
+# --------------------------------------------------------------------------- B
+def classify(tok):
+    m = re.match(r"^(template|cpc|pcw|ts2068|main|dist):(.+)$", tok)
+    prefix, tok = (m.group(1), m.group(2)) if m else (None, tok)
+    if not re.fullmatch(r"[A-Za-z0-9_.+/-]+", tok) or tok.startswith("/"):
+        return None
+    leaf = tok.rstrip("/").rsplit("/", 1)[-1]
+    ext = leaf.rsplit(".", 1)[-1].lower() if "." in leaf else ""
+    if "/" in tok or ext in KNOWN_EXT or leaf == ".gitmodules":
+        return prefix, tok
+    return None
+
+
+def check_paths(text, repo, clones, r):
+    r.section("B. paths named in backticks")
+    names = set(git(repo, "ls-files", "--cached", "--others", "--exclude-standard").stdout.splitlines())
+    leaves = {n.rsplit("/", 1)[-1] for n in names}
+    dirs = {"/".join(n.split("/")[:k]) for n in names for k in range(1, n.count("/") + 1)}
+    mentions, declared = [], set()
+    for ln_no, line in enumerate(text.splitlines(), 1):
+        for part in re.split(r";|(?<!\\)\|", line):
+            is_new = bool(re.search(r"\(\s*(?:all\s+)?new\b", part))
+            for span in re.findall(r"`([^`\n]+)`", part):
+                c = classify(span)
+                if c:
+                    mentions.append((ln_no, c[0], c[1], span))
+                    if is_new:
+                        declared.add(c[1].rstrip("/"))
+    declared_leaves = {d.rsplit("/", 1)[-1] for d in declared}
+    miss, new_ok, skipped, other = [], 0, 0, 0
+    for ln_no, prefix, tok, span in mentions:
+        if tok in PROJECT_DOCS or tok in EXTERNAL or tok.startswith(OWNERS):
+            other += 1
+            continue
+        if not prefix and (tok == "template/" or tok.startswith("template/")):
+            prefix, tok = "template", tok[len("template/"):]          # the future submodule
+        if prefix in NO_CLONE_PREFIXES or (prefix and prefix not in clones):
+            skipped += 1
+            continue
+        if prefix:
+            found = os.path.exists(os.path.join(clones[prefix], tok.rstrip("/")))
+        elif "/" in tok:
+            found = tok.rstrip("/") in names or tok.rstrip("/") in dirs
+        else:
+            found = tok in names or tok in leaves
+        if found:
+            continue
+        if tok.rstrip("/") in declared or tok.rsplit("/", 1)[-1] in declared_leaves:
+            new_ok += 1
+        else:
+            miss.append("line %d: %s" % (ln_no, span))
+    r.ok(not miss, "%d path references checked: %d declared (new) and not yet there, %d in clones not available, "
+         "%d project docs, owner/repo names or external files; missing: %s"
+         % (len(mentions), new_ok, skipped, other, miss or "none"))
+    return declared
+
+
+# --------------------------------------------------------------------------- C
+def check_baseline(text, repo, rev, r):
+    r.section("C. facts about the baseline commit %s" % rev)
+    r.ok(git(repo, "rev-parse", "--verify", rev + "^{commit}", check=False).returncode == 0
+         and is_ancestor(repo, rev), "baseline %s exists and is an ancestor of HEAD" % rev)
+
+    def show(rel):
+        return git(repo, "show", "%s:%s" % (rev, rel)).stdout
+
+    subj = git(repo, "log", "--format=%h %s", "-n", "3", rev).stdout.splitlines()
+    r.ok(subj[0].endswith("Add RTG hardware blitter (#307)") and any("6ad3f7a Release 20261205" in s for s in subj)
+         and any("7f34ec6 Clean core-local Quartus compiler warnings (#306)" in s for s in subj),
+         "baseline history: #307 blitter on top of the 20261205 release and #306 (as the roadmap says)")
+    r.ok(is_ancestor(repo, "7a138eb") and git(repo, "merge-base", "--is-ancestor", "7a138eb", rev,
+                                               check=False).returncode == 0,
+         "7a138eb (the commit the memory-map doc reviewed) is an ancestor of the baseline")
+    q = show("Minimig.qsf")
+    r.ok(re.search(r"-name TOP_LEVEL_ENTITY sys_top\s*$", q, re.M), "Minimig.qsf: TOP_LEVEL_ENTITY sys_top")
+    r.ok('"17.0.2 Standard Edition"' in q, "Minimig.qsf: Quartus 17.0.2")
+    r.ok("-name SEED 24" in q and "PLACEMENT_EFFORT_MULTIPLIER 8.0" in q, "Minimig.qsf: SEED 24, placement effort 8.0")
+    r.ok('"MISTER_FB=1"' in q and '"MISTER_FB_PALETTE=1"' in q and "source sys/sys.tcl" in q,
+         "Minimig.qsf: MISTER_FB macros and source sys/sys.tcl")
+    sv = show("Minimig.sv")
+    m = re.search(r"^pll pll\s*\((.*?)\);", sv, re.S | re.M)
+    r.ok(m and set(re.findall(r"\.outclk_(\d+)", m.group(1))) == {"0", "1"}
+         and ".outclk_0(clk_114)" in m.group(1) and ".outclk_1(clk_sys)" in m.group(1),
+         "Minimig.sv: the PLL has exactly two outputs, clk_114 and clk_sys")
+    r.ok(not re.search(r"\bLFB_|\bCLK_100M\b|\bclk_50m\b", sv), "Minimig.sv: no LFB_*, CLK_100M or clk_50m")
+    r.ok("343817200" in sv and "702807747" in sv, "Minimig.sv: pll_cfg fractional constants (PAL 343817200, NTSC 702807747)")
+    r.ok(re.search(r"assign\s+VGA_SCALER\s*=\s*FB_EN\s*;", sv) and re.search(r"\.rtg_base\s*\(\s*FB_BASE\s*\)", sv),
+         "Minimig.sv: VGA_SCALER = FB_EN and the RTG block drives FB_BASE")
+    arb = re.search(r"^chipdma_arb chipdma_arb\s*\((.*?)\n\);", sv, re.S | re.M)
+    r.ok(arb and "arb_chip_addr" in arb.group(1) and "dma_ddr_addr" in arb.group(1) and "z3ram_base0" in arb.group(1),
+         "Minimig.sv: chipdma_arb outputs arb_chip_* (to sdram_ctrl) and dma_ddr_* (to DDR3) and decodes Zorro RAM")
+    sdc = show("Minimig.sdc")
+    r.ok(sdc.count("emu|") == 52 and sum("emu|" in l for l in sdc.splitlines()) == 29 and "sys_top|" not in sdc,
+         "Minimig.sdc: 52 `emu|` paths on 29 lines and no `sys_top|`")
+    counts = [int(x) for x in re.findall(r"(\d+) `emu\\?\|` paths", text)]
+    r.ok(counts and all(c == sdc.count("emu|") for c in counts),
+         "roadmap text: the `emu|` path counts it quotes %s equal the file's %d" % (counts, sdc.count("emu|")))
+    m = re.search(r"RTG_DDR_WORD_BASE = 29'h([0-9a-f]{8})`, byte `0x([0-9A-F]{8})`", text)
+    r.ok(m and (int(m.group(1), 16) << 3) == int(m.group(2), 16) and "RTG_DDR_WORD_BASE = 29'h" + m.group(1) in show("rtl/rtg_blit.v"),
+         "roadmap text: the RTG blitter's word base and its byte address agree and match rtl/rtg_blit.v")
+    d = git(repo, "log", "-3", "--format=%ad", "--date=short", rev).stdout.split()
+    r.ok("3 commits in 2 days" not in text or (datetime.date.fromisoformat(d[0]) - datetime.date.fromisoformat(d[-1])).days <= 1,
+         "roadmap text: the three newest baseline commits span at most two days (%s .. %s)" % (d[-1], d[0]))
+    pll = show("rtl/pll/pll_0002.v")
+    r.ok('"113.500640 MHz"' in pll and '"28.375160 MHz"' in pll and '"50.0 MHz"' in pll,
+         "rtl/pll/pll_0002.v: 50 MHz in, 113.500640 and 28.375160 MHz out")
+    sc = show("rtl/sdram_ctrl.v")
+    r.ok(re.search(r"^\s*9:\s*chipRD\s*<=", sc, re.M) and re.search(r"^\s*11:\s*begin\s*\n\s*chip48_1", sc, re.M)
+         and re.search(r"^\s*13:\s*chip48_2", sc, re.M) and re.search(r"^\s*15:\s*chip48_3", sc, re.M)
+         and re.search(r"if\(a_rd2\)\s*chipRD2", sc) and re.search(r"7,\s*9,\s*11,\s*13:\s*cache_fill\s*<=\s*1", sc),
+         "rtl/sdram_ctrl.v: chip data captured in states 9/11/13/15, chipRD2 in 11, CPU line fills in 7/9/11/13")
+    hdr = re.search(r"^module sdram_ctrl\s*\((.*?)\);", sc, re.S | re.M).group(1)
+    ports = {}
+    for ln in hdr.splitlines():
+        pm = re.match(r"\s*(?:input|output|inout)\b\s*(?:reg\s+)?(\[[^\]]+\])?\s*(\w+)\s*,?\s*(?://.*)?$", ln)
+        if pm and not pm.group(2).startswith("sd_"):
+            ports[pm.group(2)] = (pm.group(1) or "").replace(" ", "")
+    c1 = re.search(r"^### C\.1.*?\n(.*?)^###", text, re.S | re.M).group(1)
+    mine = {}
+    for span in re.findall(r"`([^`\n]+)`", c1):
+        sm = re.fullmatch(r"(\w+)(\[[^\]]*\])?", span)
+        if sm and not sm.group(1).startswith("sd_"):
+            mine[sm.group(1)] = sm.group(2) or ""
+    r.ok(ports and mine == ports, "Appendix C.1 lists exactly the non-SDRAM ports of sdram_ctrl with their widths (%d ports%s)"
+         % (len(ports), "" if mine == ports else "; differences: %s" % sorted(set(mine.items()) ^ set(ports.items()))))
+    r.ok("{3'b001, ra_next}" in show("rtl/ddram_ctrl.v"), "rtl/ddram_ctrl.v: DDR3 addresses are prefixed 3'b001")
+    rt = show("rtl/sim/system/run_tests.sh")
+    r.ok("ALL PASSED" in rt and "t_ar" in rt and "t_hrt" in rt and "for cpu in 0 3" in rt and "--ms 300" in rt,
+         "rtl/sim/system/run_tests.sh: t_ar and t_hrt on CPU 0 and 3, 300 ms each, ends with ALL PASSED")
+    rc, out = run_script("ddr_map_check.py", "--quiet", "--rev", rev, "--repo", repo)
+    r.ok(rc == 0 and "OK: 0 failed check(s)" in out, "ddr_map_check.py --rev %s passes (DE10 constants, hazard table, proposed map)" % rev)
+
+
+# --------------------------------------------------------------------------- D
+def check_clones(clones, r):
+    r.section("D. facts about the other repositories")
+
+    def rd(name, rel):
+        with open(os.path.join(clones[name], rel), encoding="utf-8", errors="replace") as f:
+            return f.read()
+
+    for name, pin in PINS.items():
+        if name not in clones:
+            r.skip("%s: clone not found on this machine" % name)
+            continue
+        d = clones[name]
+        r.ok(is_ancestor(d, pin), "%s: pinned commit %s is in the clone's history" % (name, pin))
+    if "template" in clones:
+        t = rd("template", "Template_ch96.qsf")
+        r.ok(re.search(r"TOP_LEVEL_ENTITY ch96_top", t), "template: Template_ch96.qsf top entity is ch96_top")
+        p = rd("template", "sys/psram/psram.sv")
+        r.ok(re.search(r"parameter integer DRAIN\s*=\s*5\b", p) and re.search(r"parameter integer LEAN\s*=\s*0\b", p),
+             "template: psram.sv DRAIN = 5 and LEAN = 0 by default")
+        r.ok("BOTH chips read clean" in rd("template", "sys/psram/psram_cal3.sv"),
+             "template: psram_cal3 looks for the eye where both chips read clean")
+        r.ok('psram_place "sys_top:sys_top|emu:emu|psram:psram1"' in rd("template", "sys/psram/psram_place.tcl"),
+             "template: psram_place example path starts at sys_top:sys_top (root is ch96_top)")
+        rm = rd("template", "sys/psram/README.md")
+        r.ok("from 192 to 176 MHz" in rm and "<= 144 MHz" in rm and "1.2-1.3 ns" in rm and "4 x Fvco / Fout" in rm
+             and "`pp`, `pn`, `ce_q`, `sio_q` or `oe_q`" in rm,
+             "template: PSRAM README numbers quoted in the roadmap (192/176 MHz, 144 MHz, 1.2-1.3 ns, S formula, register names)")
+        rd_ = rd("template", "Readme.md")
+        r.ok("raetro/quartus:17.0" in rd_ and "negative setup slack" in rd_, "template: Readme names raetro/quartus:17.0 and the slack gate")
+        wf = rd("template", ".github/workflows/ch96-core.yml")
+        r.ok(all(re.search(r"^\s+%s:\s*$" % k, wf, re.M) for k in ("revision", "core", "upstream", "upstream_branch", "branch")),
+             "template: reusable workflow has the inputs revision, core, branch, upstream, upstream_branch")
+        r.ok(rd("template", "sys/hps_ch96.tcl").count("-entity sys_top") == 3, "template: hps_ch96.tcl has three -entity sys_top lines")
+        r.ok("RAMBASE(32'h1E800000)" in rd("template", "sys/sys_top.v"), "template: sys_top.v scaler RAMBASE is 32'h1E800000")
+        ep = rd("template", "sys/emu_ports.vh")
+        r.ok("LFB_" not in ep and "CLK_100M" in ep and "PSRAM2_SCLK" in ep, "template: emu_ports.vh has no LFB_*, adds CLK_100M and the PSRAM ports")
+    if "cpc" in clones:
+        q = rd("cpc", "Amstrad_ch96.qsf")
+        r.ok("TOP_LEVEL_ENTITY ch96_top" in q and 'MISTER_CHAMELEON96=1' in q and "template/sys/psram/psram.qip" in q,
+             "cpc: Amstrad_ch96.qsf uses ch96_top, MISTER_CHAMELEON96=1 and template psram.qip")
+        b = rd("cpc", "rtl/ram_bridge.sv")
+        r.ok(re.search(r"parameter integer FAST_PATH\s*=\s*1\b", b) and re.search(r"parameter integer LEAN\s*=\s*2\b", b),
+             "cpc: ram_bridge.sv FAST_PATH = 1, LEAN = 2")
+        w = rd("cpc", ".github/workflows/ch96.yaml")
+        r.ok("revision: Amstrad_ch96" in w and "core: Amstrad" in w and "ch96-core.yml" in w, "cpc: workflow calls the template workflow with revision and core")
+        s = rd("cpc", "Amstrad_ch96.sdc")
+        r.ok("h2f_user1_clk" in s and "sampled at" in s and "128 MHz" in s, "cpc: SDC derives clocks from h2f_user1_clk, PSRAM side at 128 MHz")
+    if "pcw" in clones:
+        hits = []
+        for dp, dn, fn in os.walk(clones["pcw"]):
+            dn[:] = [x for x in dn if x != ".git"]
+            for f in fn:
+                path = os.path.join(dp, f)
+                try:
+                    if re.search(rb"psram", open(path, "rb").read(), re.I):
+                        hits.append(os.path.relpath(path, clones["pcw"]))
+                except OSError:
+                    pass
+        r.ok(hits and all(h.startswith("sys" + os.sep) for h in hits),
+             "pcw: 'psram' appears only under sys/ (framework), not in the core RTL (%s)" % sorted(hits))
+        r.ok(re.search(r"SDRAM_nCS\}\s*=\s*'Z", rd("pcw", "PCW.sv")), "pcw: PCW.sv ties the SDRAM pins to Z")
+    if "ts2068" in clones:
+        r.ok("TOP_LEVEL_ENTITY ch96_top" in rd("ts2068", "TS2068_ch96.qsf") and os.path.exists(os.path.join(clones["ts2068"], "TS2068.qsf")),
+             "ts2068: TS2068_ch96.qsf (ch96_top) sits next to the DE10 TS2068.qsf")
+        url = git(clones["ts2068"], "remote", "get-url", "origin").stdout.strip()
+        r.ok("Maverick-Shark/TS2068_MiSTer" in url, "ts2068: origin is Maverick-Shark/TS2068_MiSTer")
+
+
+# --------------------------------------------------------------------------- E
+def num(s):
+    return int(s.replace("+", ""))
+
+
+def check_appendices(text, repo, rev, r):
+    r.section("E. appendices against the helper scripts")
+    rc, out = run_script("psram_budget.py", "--check")
+    r.ok(rc == 0, "psram_budget.py --check passes (numbers quoted from the project doc)")
+    rc, out = run_script("psram_budget.py")
+    sect, table = None, {}
+    for ln in out.splitlines():
+        m = re.match(r"### (CPU|Chipset|AGA)\b.* - data needed at ([\d.]+) ns", ln)
+        if m:
+            sect = m.group(1)
+            table[("deadline", sect)] = round(float(m.group(2)))
+            continue
+        m = re.match(r"\| (ideal|lean|v3) \| (lockstep|single) \| \d+ \| " + r" \| ".join([r"(\d+) ns \(([+-]\d+)\)"] * 4) + r" \|", ln)
+        if m and sect:
+            g = m.groups()
+            table[(sect, g[0], g[1])] = [(int(g[2 + 2 * k]), num(g[3 + 2 * k])) for k in range(4)]
+    # B.1 rows
+    rows = re.findall(r"^\| (CPU|Chipset|AGA) \d\d-bit [a-z]+, (lockstep|one chip), (ideal|lean|v3) \| (\d+) ns \| ([+-]?\d+) \| ([+-]?\d+) \| ([+-]?\d+) \|$",
+                      text, re.M)
+    good = bool(rows)
+    for s, chips, ctl, dl, a, b, c in rows:
+        t = table.get((s, ctl, "single" if chips == "one chip" else "lockstep"))
+        good &= bool(t) and table[("deadline", s)] == int(dl) and [x[1] for x in t[:3]] == [num(a), num(b), num(c)]
+    r.ok(good and len(rows) >= 6, "Appendix B.1: all %d margin rows equal the script's table (and the deadlines)" % len(rows))
+    # B.2 rows
+    plans = re.findall(r"^\| (\d) \| ([\d.]+) \| \d+ \| \d+ \| \d+ \| [\d.]+ \| \d+ \| \d+ \|$", out, re.M)
+    sp = {tuple(x) for x in re.findall(r"^\| (\d) \| ([\d.]+) \| (\d+) \| (\d+) \| (\d+) \| [\d.]+ \| (\d+) \| (\d+) \|$", out, re.M)}
+    mp = {(a, b, c, d, e, f, g) for a, b, c, d, e, f, g in re.findall(
+        r"^\| (\d) \| ([\d.]+) \| (\d+) / (\d+) / (\d+) \| (\d+) ps \| (\d+) \|$", text, re.M)}
+    r.ok(sp and mp == sp and plans, "Appendix B.2: the %d PLL plans equal the script's table" % len(sp))
+    # prose numbers
+    lean = {s: table[(s, "lean", "lockstep")] for s in ("CPU", "Chipset", "AGA")}
+    m = re.search(r"\(0 ns\) and the CPU read misses by (\d+) ns; 6x gives \+(\d+) ns on the chipset read and \+(\d+) ns "
+                  r"on the AGA fetch but still misses the CPU read by (\d+) ns", text)
+    r.ok(m and lean["Chipset"][0][1] == 0 and [-lean["CPU"][0][1], lean["Chipset"][1][1], lean["AGA"][1][1], -lean["CPU"][1][1]]
+         == [int(x) for x in m.groups()], "Appendix B reading paragraph: the lean-lockstep numbers match the script")
+    m = re.search(r"misses the chipset read by (\d+) ns, and even an ideal one misses the CPU read by (\d+) ns", text)
+    ideal_cpu = table[("CPU", "ideal", "lockstep")]
+    r.ok(m and (-lean["Chipset"][3][1], -ideal_cpu[3][1]) == (int(m.group(1)), int(m.group(2))),
+         "Appendix B: the CPC (128 MHz) misses quoted in the text match the script")
+    mins = {}
+    sect = None
+    for ln in out.splitlines():
+        h = re.match(r"### (CPU|Chipset|AGA)\b", ln)
+        if h:
+            sect = h.group(1)
+        mm = re.match(r"\s+(ideal|lean|v3)\s+lockstep\s+\d+ clocks -> ([\d.]+) MHz", ln)
+        if mm and sect:
+            mins.setdefault(sect, []).append(int(float(mm.group(2)) + 0.5))
+    m = re.search(r"CPU read \(106 ns\): (\d+) MHz ideal, (\d+) MHz lean, (\d+) MHz with the template default .*?"
+                  r"chipset read \(141 ns\): (\d+), (\d+) and (\d+) MHz", text, re.S)
+    r.ok(m and [int(x) for x in m.groups()] == mins.get("CPU", []) + mins.get("Chipset", []),
+         "Appendix B: minimum-SCLK sentence equals the script's lockstep lines")
+    m = re.search(r"lockstep read takes (\d+) ns at 5x", text)
+    r.ok(m and int(m.group(1)) == table[("CPU", "ideal", "lockstep")][0][0], "Summary: bare two-chip lockstep read time at 5x equals the script's")
+    # A: DDR map
+    rc, out = run_script("ddr_map_check.py", "--quiet", "--rev", rev, "--repo", repo)
+    de10 = re.findall(r"^\| ([^|]+?) \| (0x[0-9A-F]{8}) \| (0x[0-9A-F]{8}) \| ([^|]+?) \|$", out, re.M)
+    mine = {(a.strip(), b.strip("` "), c.strip("` ")) for a, b, c in re.findall(
+        r"^\| ([^|]+?) \| (`0x[0-9A-F]{8}`) \| (`0x[0-9A-F]{8}`) \| [^|]+ \|$", text, re.M)}
+    r.ok(de10 and {(a, b, c) for a, b, c, _ in de10} == mine, "Appendix A: the %d DE10 rows (name, base, wrapped address) equal the script's" % len(de10))
+    r.ok(sum(1 for *_, w in de10 if w.strip() == "LINUX memory") == 4 and "Four of the six" in text,
+         "Summary: four DE10 regions land in Linux memory, as the script's table shows")
+    new = re.findall(r"^\| ([^|]+?) \| (0x[0-9A-F]{8}-0x[0-9A-F]{8}) \| (\d+ (?:MiB|KiB)) \|", out, re.M)
+    mine_new = {(a.strip(), b.strip("` "), c.strip()) for a, b, c in re.findall(
+        r"^\| ([^|]+?) \| (`0x[0-9A-F]{8}-0x[0-9A-F]{8}`) \| (\d+ (?:MiB|KiB)) \|", text, re.M)}
+    r.ok(new and set(new) == mine_new, "Appendix A: the %d proposed regions (name, range, size) equal the script's" % len(new))
+    consts = re.findall(r"(RTG_DDR_WORD_BASE = 29'h[0-9a-f]+|DS_BASE = 10'h[0-9A-Fa-f]+|DDR3_BASE = 29'h[0-9A-F]+)", out)
+    r.ok(len(consts) == 3 and all(c in text for c in consts), "Appendix A: the three new RTL constants %s are quoted as the script prints them" % consts)
+    tot = re.search(r"Total mapped: ([\d.]+) MiB of the (\d+) MiB window", out)
+    r.ok(tot and ("Total %s MiB of the %s MiB window" % tot.groups()) in text, "Appendix A: total mapped size equals the script's")
+
+
+# ------------------------------------------------------------------------ main
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--repo", default=os.path.normpath(os.path.join(HERE, "..", "..", "..")))
+    ap.add_argument("--roadmap", default=None)
+    ap.add_argument("--baseline", default=BASELINE)
+    ap.add_argument("--clone", action="append", default=[], metavar="NAME=DIR", help="template, cpc, pcw or ts2068")
+    ap.add_argument("--quiet", action="store_true", help="print only failures and the summary")
+    a = ap.parse_args()
+    repo = os.path.abspath(a.repo)
+    road = a.roadmap or os.path.join(repo, "docs", "ch96", "ROADMAP.md")
+    with open(road, encoding="utf-8") as f:
+        text = f.read()
+    clones = {}
+    for name, cands in CLONE_DEFAULTS.items():
+        for c in cands:
+            c = c if os.path.isabs(c) else os.path.normpath(os.path.join(repo, c))
+            if os.path.isdir(os.path.join(c, ".git")) or os.path.isfile(os.path.join(c, ".git")):
+                clones[name] = c
+                break
+    for kv in a.clone:
+        k, _, v = kv.partition("=")
+        clones[k] = os.path.abspath(v)
+    r = Res(a.quiet)
+    check_structure(text, r)
+    check_paths(text, repo, clones, r)
+    check_baseline(text, repo, a.baseline, r)
+    check_clones(clones, r)
+    check_appendices(text, repo, a.baseline, r)
+    print("\n%s: %d passed, %d failed, %d skipped (clones used: %s)"
+          % ("FAIL" if r.failed else "OK", r.passed, r.failed, r.skipped, ", ".join(sorted(clones)) or "none"))
+    return 1 if r.failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
