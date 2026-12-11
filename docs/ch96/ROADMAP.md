@@ -146,7 +146,7 @@ The status column is informational; `LOG.md` is authoritative.
 - **Exit criteria:** V1-V3 PASS and logged; branch pushed.
 - **V1 static [SBX]:** `python3 -I docs/ch96/verify/check_roadmap.py` passes: step blocks complete, every path exists (or is marked `(new)`), source facts match, other-repo facts match when the clones are present.
 - **V2 dynamic [SBX]:** `ddr_map_check.py` and `psram_budget.py --check` pass: the hard-coded DDR3 constants equal the DE10 table, the proposed map is inside the free window without overlaps or wrap, and the timing numbers quoted from the project doc are reproduced from the frame model.
-- **V3 independent [REV]:** a reviewer agent that did not write the roadmap checks its factual claims against the repositories and reports unsupported or wrong statements; each finding is fixed or logged.
+- **V3 independent [REV]:** a reviewer agent that did not write the roadmap checks its factual claims against the repositories and reports unsupported or wrong statements, using the prompt in `docs/ch96/verify/review_step0.md`; each finding is fixed or logged.
 
 ### Step 1 — Chameleon96 project plumbing and `sys_top` build mode (framework only)
 

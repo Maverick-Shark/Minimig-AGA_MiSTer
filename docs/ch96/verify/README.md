@@ -9,6 +9,7 @@ Run them from the repository root with `python3 -I` so that nothing is imported 
 | `check_roadmap.py` | The roadmap itself: step structure, V1/V2/V3 tags, `Depends on` order, gates and ids, table shape; every `path` in backticks exists or is declared `(new)`; facts about the baseline commit `7251946` (read with `git show`, so later commits do not change the answer); facts about the template, the CPC, PCW and TS2068 clones when they are present; every number in the appendices against the two scripts below | Step 0 V1 |
 | `ddr_map_check.py` | DDR3 base constants hard-coded in the RTL against the DE10 table; where each DE10 address lands on a 512 MiB controller (26-bit word address); the proposed `ch96` map (window, alignment, overlap, wrap) and the replacement constants. `--rev REV` reads the RTL from a git revision | Step 0 V2, Step 8 V1 |
 | `psram_budget.py` | PSRAM read and write frame times against the three Amiga chip-bus deadlines for 5x, 6x and 7x `clk_sys`, three controller-overhead scenarios, minimum SCLK, single-PLL plans. `--check` asserts the numbers quoted from the project doc; `--ntsc` switches the clock | Step 0 V2, Step 3 V1 |
+| `review_step0.md` | Not a script: the instructions for the Step 0 V3 reviewer (read-only, no conclusions handed over), so that the independent review can be repeated | Step 0 V3 |
 
 ```
 python3 -I docs/ch96/verify/check_roadmap.py          # all sections, prints PASS/FAIL/SKIP per check
