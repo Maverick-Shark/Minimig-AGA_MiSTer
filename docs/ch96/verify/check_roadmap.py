@@ -228,6 +228,36 @@ def check_baseline(text, repo, rev, r):
     r.ok(is_ancestor(repo, "7a138eb") and git(repo, "merge-base", "--is-ancestor", "7a138eb", rev,
                                                check=False).returncode == 0,
          "7a138eb (the commit the memory-map doc reviewed) is an ancestor of the baseline")
+    chain = [git(repo, "rev-parse", "--short", rev + sfx, check=False).stdout.strip() for sfx in ("^", "^^", "^^^")]
+    r.ok(chain == ["6ad3f7a", "7f34ec6", "7a138eb"]
+         and git(repo, "rev-parse", "--verify", "-q", rev + "^2", check=False).returncode != 0
+         and git(repo, "rev-list", "--count", "7a138eb.." + rev).stdout.strip() == "3"
+         and "three commits newer" in text,
+         "history: the baseline's linear ancestors are 6ad3f7a, 7f34ec6, 7a138eb and it is three commits newer than 7a138eb")
+    sb = show("rtl/minimig_sram_bridge.v")
+    r.ok("output [22:1] address" in sb and "{4'b111_1, address_in[18]}" in sb and "5'b111_11" in sb,
+         "rtl/minimig_sram_bridge.v: 22-bit word address (8 MB window) and the Kickstart banks at address[22:18] = 1111x")
+    pll = show("rtl/pll/pll_0002.v")
+
+    def pint(name):
+        return int(re.search(r"\.%s\((\d+)\)" % name, pll).group(1))
+
+    m_cnt = pint("m_cnt_hi_div") + pint("m_cnt_lo_div")
+    c0 = pint("c_cnt_hi_div0") + pint("c_cnt_lo_div0")
+    c1 = pint("c_cnt_hi_div1") + pint("c_cnt_lo_div1")
+    k_pal = int(re.search(r'\.pll_fractional_division\("(\d+)"\)', pll).group(1))
+    kk = re.search(r"cfg_data <= ntsc_r \? (\d+) : (\d+);", show("Minimig.sv"))
+    k_ntsc, k_pal2 = int(kk.group(1)), int(kk.group(2))
+
+    def fpll(k, c):
+        return 50.0 * (m_cnt + k / 2.0 ** 32) / c
+
+    r.ok(m_cnt == 9 and (c0, c1) == (4, 16) and k_pal == k_pal2 == 343817200 and k_ntsc == 702807747
+         and "n_cnt_bypass_en(\"true\")" in pll.replace(" ", "") and pint("pll_vco_div") == 2
+         and abs(fpll(k_pal, c0) - 113.500640) < 1e-6 and abs(fpll(k_pal, c1) - 28.375160) < 1e-6
+         and abs(fpll(k_ntsc, c1) - 28.636364) / 28.636364 < 1e-6
+         and abs(fpll(k_pal, 1) - 454.002559) < 1e-6 and "28.636360" in text and "454.002559" in text,
+         "DE10 PLL: M = 9, C0 = 4, C1 = 16, vco_div 2 give 113.500640 / 28.375160 MHz (PAL) and 28.636360 MHz (NTSC), as Step 2 and B.2 say")
     q = show("Minimig.qsf")
     r.ok(re.search(r"-name TOP_LEVEL_ENTITY sys_top\s*$", q, re.M), "Minimig.qsf: TOP_LEVEL_ENTITY sys_top")
     r.ok('"17.0.2 Standard Edition"' in q, "Minimig.qsf: Quartus 17.0.2")
@@ -305,6 +335,18 @@ def check_clones(clones, r):
     if "template" in clones:
         t = rd("template", "Template_ch96.qsf")
         r.ok(re.search(r"TOP_LEVEL_ENTITY ch96_top", t), "template: Template_ch96.qsf top entity is ch96_top")
+        r.ok(re.search(r"-name DEVICE 5CSEBA6U19I7\s*$", t, re.M), "template: Template_ch96.qsf device is 5CSEBA6U19I7 (no N suffix)")
+        r.ok("SDC_FILE Template_ch96.sdc" in t and "sys_top.sdc" not in rd("template", "sys/sys.qip")
+             and os.path.exists(os.path.join(clones["template"], "sys/sys_top.sdc")),
+             "template: its qsf names Template_ch96.sdc, sys/sys.qip does not list sys_top.sdc, the file is still in the tree")
+        ps = rd("template", "sys/psram/psram.sv")
+        r.ok(all(s in ps for s in ("frame_go(RD2, 18,", "frame_go(RD2, 20,", "frame_go(WR2, 10,", "frame_go(WR2, 12,",
+                                   "drain = 2 + cap_sel[2:1]", "drain = DRAIN;"))
+             and "DRAIN(=5)" in ps and "1..3 cycles longer" in ps,
+             "template: psram.sv frames (read 18/20, write 10/12 clocks), drain 5 or 2 + cap_sel/2, CE# held 1..3 cycles longer")
+        r.ok("1/8 of the VCO period" in rd("template", "sys/psram/psram_dps.sv")
+             and re.search(r"\.pll_vco_div\(2\)", rd("template", "sys/pll_hdmi/pll_hdmi_0002.v")),
+             "template: psram_dps.sv steps 1/8 of the VCO period; pll_hdmi_0002.v has pll_vco_div 2")
         p = rd("template", "sys/psram/psram.sv")
         r.ok(re.search(r"parameter integer DRAIN\s*=\s*5\b", p) and re.search(r"parameter integer LEAN\s*=\s*0\b", p),
              "template: psram.sv DRAIN = 5 and LEAN = 0 by default")
@@ -350,6 +392,7 @@ def check_clones(clones, r):
         r.ok(hits and all(h.startswith("sys" + os.sep) for h in hits),
              "pcw: 'psram' appears only under sys/ (framework), not in the core RTL (%s)" % sorted(hits))
         r.ok(re.search(r"SDRAM_nCS\}\s*=\s*'Z", rd("pcw", "PCW.sv")), "pcw: PCW.sv ties the SDRAM pins to Z")
+        r.ok("TOP_LEVEL_ENTITY ch96_top" in rd("pcw", "PCW_ch96.qsf"), "pcw: PCW_ch96.qsf top entity is ch96_top")
     if "ts2068" in clones:
         r.ok("TOP_LEVEL_ENTITY ch96_top" in rd("ts2068", "TS2068_ch96.qsf") and os.path.exists(os.path.join(clones["ts2068"], "TS2068.qsf")),
              "ts2068: TS2068_ch96.qsf (ch96_top) sits next to the DE10 TS2068.qsf")
@@ -423,8 +466,16 @@ def check_appendices(text, repo, rev, r):
     mine = {(a.strip(), b.strip("` "), c.strip("` ")) for a, b, c in re.findall(
         r"^\| ([^|]+?) \| (`0x[0-9A-F]{8}`) \| (`0x[0-9A-F]{8}`) \| [^|]+ \|$", text, re.M)}
     r.ok(de10 and {(a, b, c) for a, b, c, _ in de10} == mine, "Appendix A: the %d DE10 rows (name, base, wrapped address) equal the script's" % len(de10))
-    r.ok(sum(1 for *_, w in de10 if w.strip() == "LINUX memory") == 4 and "Four of the six" in text,
-         "Summary: four DE10 regions land in Linux memory, as the script's table shows")
+    wraps = sum(1 for _, b, c, _ in de10 if b != c)
+    linux_rows = [a.strip() for a, _, _, w in de10 if w.strip() == "LINUX memory"]
+    words = {3: "three", 4: "four", 5: "five", 6: "six", 7: "seven"}
+    summ = text.split("## 1.", 1)[0].lower()
+    r.ok(wraps in words and len(linux_rows) in words
+         and ("%s of the minimig ddr3 regions in appendix a wrap" % words[wraps]) in summ
+         and ("%s of them (" % words[len(linux_rows)]) in summ
+         and all(n.split(",")[0].lower() in summ for n in linux_rows),
+         "Summary: %d DE10 regions wrap, %d of them land in Linux memory (%s), as the script's table shows"
+         % (wraps, len(linux_rows), "; ".join(linux_rows)))
     new = re.findall(r"^\| ([^|]+?) \| (0x[0-9A-F]{8}-0x[0-9A-F]{8}) \| (\d+ (?:MiB|KiB)) \|", out, re.M)
     mine_new = {(a.strip(), b.strip("` "), c.strip()) for a, b, c in re.findall(
         r"^\| ([^|]+?) \| (`0x[0-9A-F]{8}-0x[0-9A-F]{8}`) \| (\d+ (?:MiB|KiB)) \|", text, re.M)}
