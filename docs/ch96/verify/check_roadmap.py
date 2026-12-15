@@ -133,6 +133,24 @@ def check_structure(text, r):
     for g, s in gates:
         r.ok(int(s) in blocks and ("Gate G%s" % g) in blocks[int(s)][0],
              "Gate G%s sits after Step %s and that step heading says so" % (g, s))
+    deps = {}
+    for n, (_, body) in blocks.items():
+        dm = re.search(r"^- \*\*Depends on:\*\*(.*)$", body, re.M)
+        deps[n] = {int(x) for x in re.findall(r"\b(\d+)\b", dm.group(1))} if dm and n else set()
+
+    def closure(n, seen=None):
+        seen = set() if seen is None else seen
+        for d in deps.get(n, ()):
+            if d not in seen:
+                seen.add(d)
+                closure(d, seen)
+        return seen
+
+    for n in sorted(blocks):
+        if n >= 11:
+            need = {int(s) for _, s in gates if int(s) < n}
+            r.ok(need <= closure(n),
+                 "Step %d depends, directly or through other steps, on every gate step before it (%s)" % (n, sorted(need)))
     # ids
     for prefix, name in (("R", "requirement"), ("D", "decision"), ("K", "risk")):
         ids = [int(x) for x in re.findall(r"^\| %s(\d+)[ |]" % prefix, text, re.M)]
@@ -258,6 +276,48 @@ def check_baseline(text, repo, rev, r):
          and abs(fpll(k_ntsc, c1) - 28.636364) / 28.636364 < 1e-6
          and abs(fpll(k_pal, 1) - 454.002559) < 1e-6 and "28.636360" in text and "454.002559" in text,
          "DE10 PLL: M = 9, C0 = 4, C1 = 16, vco_div 2 give 113.500640 / 28.375160 MHz (PAL) and 28.636360 MHz (NTSC), as Step 2 and B.2 say")
+    mn = show("Minimig.sv")
+    cs = re.search(r"localparam CONF_STR = \{(.*?)\n\};", mn, re.S).group(1)
+    items = re.findall(r'"([^"]*)"', cs)
+    r.ok(sorted({i[0] for i in items if i}) == ["-", "I", "J", "M", "V", "j"]
+         and "UART115200:230400,MIDI" in cs
+         and ".status_menumask({mister_floppy_status, mt32_cfg, mt32_available})" in mn
+         and "assign VGA_SCALER   = FB_EN;" in mn,
+         "Minimig.sv: CONF_STR has only name/UART, joystick, separator, info and version lines (no H/h flags, no memory, "
+         "video or SNAC entries); status_menumask carries floppy and MT32-pi bits; VGA_SCALER = FB_EN (D6, Step 10)")
+    cw = show("rtl/cpu_wrapper.v")
+    r.ok(".fastramcfg   (memcfg[6:4]" in mn and ".rtg_base     (FB_BASE" in mn
+         and "ac_memcard  <= (cpucfg[1] & ~ec020) ? fastramcfg : fastramcfg[2] ? 3'd3 : {1'b0, fastramcfg[1:0]};" in cw
+         and "//256MB chunk" in cw and "//128MB chunk" in cw
+         and "ac_memcard <= {ac_memcard[0], ac_memcard[0], 1'b0};" in cw
+         and "t_memory_config" in show("rtl/userio.v") and "assign memcfg = {memory_config[7],memory_config[5:0]};" in show("rtl/minimig.v"),
+         "Step 8: fastramcfg = memcfg[6:4] decodes as code 4 = 256 MB, 5 = 256 + 128 MB, 6 = 128 MB; memcfg comes from userio (HPS); FB_BASE comes from rtg_base")
+    r.ok("assign USER_OUT = |snac_port ? 7'h7F" in mn and mn.count("|snac_port ? 7'h7F : USER_IN") == 2
+         and "assign {SD_SCK, SD_MOSI, SD_CS} = 'Z;" in mn and ".sd_cs        (SDRAM_nCS       )" in mn
+         and "sdram_sz" not in mn and "sdram_sz <= io_din" in show("sys/hps_io.sv"),
+         "Step 10: SNAC/user-port logic and SD/SDRAM ports as described; the core does not read hps_io's sdram_sz")
+    cited = [("Minimig.sv", 21, "localparam CONF_STR = {"), ("Minimig.sv", 41, "};"),
+             ("Minimig.sv", 79, ".status_menumask("), ("Minimig.sv", 157, "assign VGA_SCALER   = FB_EN;"),
+             ("Minimig.sv", 390, ".fastramcfg   (memcfg[6:4]"), ("Minimig.sv", 785, ".rtg_base     (FB_BASE"),
+             ("Minimig.sv", 936, "assign USER_OUT = |snac_port"), ("Minimig.sv", 942, "wire [15:0] snac_joy"),
+             ("Minimig.sv", 946, "wire [15:0] joy1_in"), ("Minimig.sv", 1119, "|snac_port ? 7'h7F : USER_IN"),
+             ("Minimig.sv", 1419, "|snac_port ? 7'h7F : USER_IN"), ("sys/hps_io.sv", 582, "sdram_sz <= io_din")]
+    bad = []
+    for f, n, snip in cited:
+        ls = show(f).splitlines()
+        if not (n <= len(ls) and snip in ls[n - 1]):
+            bad.append("%s:%d" % (f, n))
+    r.ok(not bad and "`Minimig.sv:21-41`" in text,
+         "the file:line citations added in the review fixes point at the quoted code%s" % (" (wrong: %s)" % ", ".join(bad) if bad else ""))
+    q13 = show("Minimig_Q13.qsf")
+    r.ok("SEED 1" in q13 and "PLACEMENT_EFFORT_MULTIPLIER 2.0" in q13 and "SEED 24" in show("Minimig.qsf")
+         and "PLACEMENT_EFFORT_MULTIPLIER 8.0" in show("Minimig.qsf") and "Minimig_Q13.qsf" in text,
+         "Minimig_Q13.qsf (SEED 1, effort 2.0) exists next to Minimig.qsf (SEED 24, effort 8.0) and the roadmap names it")
+    r.ok(re.search(r"localparam \[28:0\] RTG_DDR_WORD_BASE = 29'h04e00000;", show("rtl/rtg_blit.v"))
+         and "localparam DDR3_BASE = 29'h03FE0000;" in show("rtl/A2065/a2065_ddr3_mailbox.v")
+         and "parameter [9:0] DS_BASE = 10'h09E" in show("rtl/drive_sounds.v")
+         and "{3'b001, ra_next}" in show("rtl/ddram_ctrl.v"),
+         "Step 8: the four DE10 DDR3 constants are a localparam, a localparam, a module parameter and a literal prefix, as described")
     q = show("Minimig.qsf")
     r.ok(re.search(r"-name TOP_LEVEL_ENTITY sys_top\s*$", q, re.M), "Minimig.qsf: TOP_LEVEL_ENTITY sys_top")
     r.ok('"17.0.2 Standard Edition"' in q, "Minimig.qsf: Quartus 17.0.2")
@@ -378,6 +438,11 @@ def check_clones(clones, r):
         r.ok("revision: Amstrad_ch96" in w and "core: Amstrad" in w and "ch96-core.yml" in w, "cpc: workflow calls the template workflow with revision and core")
         s = rd("cpc", "Amstrad_ch96.sdc")
         r.ok("h2f_user1_clk" in s and "sampled at" in s and "128 MHz" in s, "cpc: SDC derives clocks from h2f_user1_clk, PSRAM side at 128 MHz")
+        mc = re.findall(r"set_multicycle_path (-setup 2|-hold 1) -from \[get_clocks \{[^}]*counter\[0\][^}]*\}\] "
+                        r"-to \[get_clocks \{[^}]*counter\[1\]", s)
+        r.ok(sorted(mc) == ["-hold 1", "-setup 2"] and "cpuside memory strobes are level-held" in s
+             and "set_false_path -to [get_registers {*ram_bridge|clk_det}]" in s,
+             "cpc: SDC has setup-2/hold-1 multicycles from counter[0] to counter[1] for level-held CPU-side strobes and the clk_det false path")
     if "pcw" in clones:
         hits = []
         for dp, dn, fn in os.walk(clones["pcw"]):
