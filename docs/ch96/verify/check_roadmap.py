@@ -309,6 +309,21 @@ def check_baseline(text, repo, rev, r):
             bad.append("%s:%d" % (f, n))
     r.ok(not bad and "`Minimig.sv:21-41`" in text,
          "the file:line citations added in the review fixes point at the quoted code%s" % (" (wrong: %s)" % ", ".join(bad) if bad else ""))
+    cited2 = [("rtl/cpu_wrapper.v", 778, "128MB or 256MB"), ("rtl/cpu_wrapper.v", 853, "else if(ac_memcard[2]) begin"),
+              ("rtl/cpu_wrapper.v", 858, "ac_memcard <= {ac_memcard[0], ac_memcard[0], 1'b0};"),
+              ("rtl/cpu_wrapper.v", 863, "ac_memcard <= 0;"), ("rtl/userio.v", 508, "t_memory_config <= IO_DIN"),
+              ("rtl/userio.v", 513, "{snac_af, snac_port, user_port_mode} = IO_DIN"),
+              ("Minimig.sv", 1437, "last_userport_mode <="), ("Minimig.sv", 1438, "userport_change_reset <= 1")]
+    bad2 = []
+    for f, n, snip in cited2:
+        ls = show(f).splitlines()
+        if not (n <= len(ls) and snip in ls[n - 1]):
+            bad2.append("%s:%d" % (f, n))
+    uin = [i + 1 for i, l in enumerate(mn.splitlines()) if "USER_IN" in l]
+    r.ok(not bad2 and uin == [942, 1119, 1419]
+         and all(s in text for s in ("`:778` and `:853-863`", "`:508`", "`:513`", "`Minimig.sv:1437-1438`", "`:942` the SNAC joystick")),
+         "Steps 8 and 10 and D6: the Fast RAM card codes, the userio writes, the three USER_IN uses (lines %s) and the user-port reset are where the roadmap cites them%s"
+         % (", ".join(map(str, uin)), " (wrong: %s)" % ", ".join(bad2) if bad2 else ""))
     q13 = show("Minimig_Q13.qsf")
     r.ok("SEED 1" in q13 and "PLACEMENT_EFFORT_MULTIPLIER 2.0" in q13 and "SEED 24" in show("Minimig.qsf")
          and "PLACEMENT_EFFORT_MULTIPLIER 8.0" in show("Minimig.qsf") and "Minimig_Q13.qsf" in text,
@@ -379,7 +394,7 @@ def check_baseline(text, repo, rev, r):
 
 
 # --------------------------------------------------------------------------- D
-def check_clones(clones, r):
+def check_clones(clones, r, text):
     r.section("D. facts about the other repositories")
 
     def rd(name, rel):
@@ -404,6 +419,37 @@ def check_clones(clones, r):
                                    "drain = 2 + cap_sel[2:1]", "drain = DRAIN;"))
              and "DRAIN(=5)" in ps and "1..3 cycles longer" in ps,
              "template: psram.sv frames (read 18/20, write 10/12 clocks), drain 5 or 2 + cap_sel/2, CE# held 1..3 cycles longer")
+        rdx = re.search(r"function automatic integer rd_ext.*?endfunction", ps, re.S).group(0)
+        ext = {}
+        for m in re.finditer(r"3'd(\d), 3'd(\d):\s+rd_ext = (\d+);", rdx):
+            ext[int(m.group(1))] = ext[int(m.group(2))] = int(m.group(3))
+        dflt = int(re.search(r"default:\s+rd_ext = (\d+);", rdx).group(1))
+        rd_ext = [ext.get(c, dflt) for c in range(8)]
+        pl = ps.splitlines()
+        f5, f7 = 5 * 28.375160, 7 * 28.375160
+        # frame path: len + rd_ext + drain (drain 5 at LEAN 0, 2 + c/2 otherwise); early path at LEAN 2: fire depth 1 + c/2
+        grow_ready0 = rd_ext[7] - rd_ext[0]
+        grow_ready12 = (rd_ext[7] + (7 >> 1)) - (rd_ext[0] + (0 >> 1))
+        grow_early = (1 + (7 >> 1)) - (1 + (0 >> 1))
+        r.ok(rd_ext == [0, 0, 1, 1, 2, 2, 3, 3] and "function automatic integer rd_ext" in pl[259]
+             and "default:    rd_ext = 3;" in pl[264]
+             and "ce_m1   = len - 1 + (is_rd(op) ? rd_ext(cap_sel) : 0);" in pl[488] and "drain = DRAIN;" in pl[493]
+             and "drain = 2 + cap_sel[2:1];" in pl[491]
+             and "early byte result: qvalid pulses" in pl[73] and "output qvalid," in pl[76]
+             and "every fire depth is one" in pl[117] and "stage shorter: 1 + c/2." in pl[118]
+             and "dsel    <= (LEAN != 0) ? cap_sel[2:1] : 2'd3;" in pl[499]
+             and "assign qvalid = cap_en_fire & (nidx == 2'd1) & ~fword & (fop == RD2);" in pl[515]
+             and (grow_early, grow_ready0, grow_ready12) == (3, 3, 6)
+             and round(3e3 / f5) == 21 and round(3e3 / f7) == 15 and round(1e3 / f5, 2) == 7.05 and round(1e3 / f7, 2) == 5.03
+             and all(s_ in text for s_ in ("`psram.sv:260-266`", "`:489-494`", "`psram.sv:74-77`", "`psram.sv:117-119` and `:500`",
+                                           "`cpc:rtl/ram_bridge.sv:86-91` and `:709-712`", "(21 ns at 5x, 15 ns at 7x)",
+                                           "3 clocks later at `LEAN` 0 and 6 clocks later at `LEAN` 1 and 2",
+                                           "(7.05 ns at 5x, 5.03 ns at 7x)", "`psram_latency.csv`"))
+             and set(re.findall(r"psram_lat\w*\.csv", text)) == {"psram_latency.csv"},
+             "template: psram.sv latency grows with cap_sel as Appendix B and Step 3 V2 say (rd_ext %s; ready +%d clocks at LEAN 0 and +%d at LEAN 1/2, early result +%d at LEAN 2, "
+             "from cap_sel 0-1 to 6-7; 21 / 15 ns at 5x / 7x)" % (rd_ext, grow_ready0, grow_ready12, grow_early))
+        r.ok(".USER_IO()" in rd("template", "sys/ch96_top.sv").splitlines()[134] and "`template:sys/ch96_top.sv:135`" in text,
+             "template: ch96_top.sv leaves USER_IO unconnected at line 135, as Step 10 says")
         r.ok("1/8 of the VCO period" in rd("template", "sys/psram/psram_dps.sv")
              and re.search(r"\.pll_vco_div\(2\)", rd("template", "sys/pll_hdmi/pll_hdmi_0002.v")),
              "template: psram_dps.sv steps 1/8 of the VCO period; pll_hdmi_0002.v has pll_vco_div 2")
@@ -434,6 +480,11 @@ def check_clones(clones, r):
         b = rd("cpc", "rtl/ram_bridge.sv")
         r.ok(re.search(r"parameter integer FAST_PATH\s*=\s*1\b", b) and re.search(r"parameter integer LEAN\s*=\s*2\b", b),
              "cpc: ram_bridge.sv FAST_PATH = 1, LEAN = 2")
+        bl = b.splitlines()
+        r.ok("FAST_PATH: (1) a host op" in bl[85] and "(2) a byte read's result goes to ram_dout" in bl[87]
+             and "(controller qvalid)" in bl[88] and "parameter integer FAST_PATH" in bl[90]
+             and "FAST_PATH != 0) & p1_qvalid" in bl[708] and "ram_dout <= p1_qbyte;" in bl[709],
+             "cpc: ram_bridge.sv FAST_PATH takes a byte read's result from the controller's early qvalid (lines 86-91, 709-712)")
         w = rd("cpc", ".github/workflows/ch96.yaml")
         r.ok("revision: Amstrad_ch96" in w and "core: Amstrad" in w and "ch96-core.yml" in w, "cpc: workflow calls the template workflow with revision and core")
         s = rd("cpc", "Amstrad_ch96.sdc")
@@ -578,7 +629,7 @@ def main():
     check_structure(text, r)
     check_paths(text, repo, clones, r)
     check_baseline(text, repo, a.baseline, r)
-    check_clones(clones, r)
+    check_clones(clones, r, text)
     check_appendices(text, repo, a.baseline, r)
     print("\n%s: %d passed, %d failed, %d skipped (clones used: %s)"
           % ("FAIL" if r.failed else "OK", r.passed, r.failed, r.skipped, ", ".join(sorted(clones)) or "none"))
