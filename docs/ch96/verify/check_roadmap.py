@@ -313,7 +313,11 @@ def check_baseline(text, repo, rev, r):
               ("rtl/cpu_wrapper.v", 858, "ac_memcard <= {ac_memcard[0], ac_memcard[0], 1'b0};"),
               ("rtl/cpu_wrapper.v", 863, "ac_memcard <= 0;"), ("rtl/userio.v", 508, "t_memory_config <= IO_DIN"),
               ("rtl/userio.v", 513, "{snac_af, snac_port, user_port_mode} = IO_DIN"),
-              ("Minimig.sv", 1437, "last_userport_mode <="), ("Minimig.sv", 1438, "userport_change_reset <= 1")]
+              ("Minimig.sv", 1437, "last_userport_mode <="), ("Minimig.sv", 1438, "userport_change_reset <= 1"),
+              ("Minimig.sv", 942, "wire [15:0] snac_joy = {10'd0, ~USER_IN[6]"),
+              ("Minimig.sv", 1119, ".USER_IN      			(|snac_port ? 7'h7F : USER_IN)"),
+              ("Minimig.sv", 1419, ".USER_IN(|snac_port ? 7'h7F : USER_IN)"), ("Minimig.sv", 949, "minimig minimig"),
+              ("rtl/cpu_wrapper.v", 812, "ac_memcard  <= (cpucfg[1] & ~ec020) ? fastramcfg : fastramcfg[2] ? 3'd3")]
     bad2 = []
     for f, n, snip in cited2:
         ls = show(f).splitlines()
@@ -321,7 +325,7 @@ def check_baseline(text, repo, rev, r):
             bad2.append("%s:%d" % (f, n))
     uin = [i + 1 for i, l in enumerate(mn.splitlines()) if "USER_IN" in l]
     r.ok(not bad2 and uin == [942, 1119, 1419]
-         and all(s in text for s in ("`:778` and `:853-863`", "`:508`", "`:513`", "`Minimig.sv:1437-1438`", "`:942` the SNAC joystick")),
+         and all(s in text for s in ("`:778` and `:853-863`", "`:508`", "`:513`", "`Minimig.sv:1437-1438`", "the SNAC joystick at `:942`", "for `minimig` at `:1119` and for `mt32pi` at `:1419`", "`:812`) act as")),
          "Steps 8 and 10 and D6: the Fast RAM card codes, the userio writes, the three USER_IN uses (lines %s) and the user-port reset are where the roadmap cites them%s"
          % (", ".join(map(str, uin)), " (wrong: %s)" % ", ".join(bad2) if bad2 else ""))
     q13 = show("Minimig_Q13.qsf")
@@ -526,6 +530,18 @@ def check_appendices(text, repo, rev, r):
     rc, out = run_script("psram_budget.py", "--check")
     r.ok(rc == 0, "psram_budget.py --check passes (numbers quoted from the project doc)")
     rc, out = run_script("psram_budget.py")
+    bare, sec2 = {}, None
+    for ln in out.splitlines():
+        m = re.match(r"### (CPU|Chipset|AGA)\b", ln)
+        if m:
+            sec2 = m.group(1)
+        m = re.match(r"\| ideal \| (lockstep|single) \| (\d+) \|", ln)
+        if m and sec2:
+            bare[(sec2, m.group(1))] = int(m.group(2))
+    r.ok(bare.get(("CPU", "lockstep")) == 16 and bare.get(("AGA", "lockstep")) == 22
+         and bare.get(("CPU", "single")) == 18 and bare.get(("AGA", "single")) == 30
+         and "so the bare frames are 16 and 22 clocks for the 16-bit and 64-bit reads in lockstep and 18 and 30 on one chip" in text,
+         "Appendix B: the bare frame sizes quoted (16 and 22 in lockstep, 18 and 30 on one chip) are the script's ideal rows")
     sect, table = None, {}
     for ln in out.splitlines():
         m = re.match(r"### (CPU|Chipset|AGA)\b.* - data needed at ([\d.]+) ns", ln)

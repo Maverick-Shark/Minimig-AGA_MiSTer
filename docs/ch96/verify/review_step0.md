@@ -92,10 +92,14 @@ Your job:
 1. For every added or changed line that makes a factual claim about existing code, files, line numbers, constants,
    clocks, addresses, tools or repositories, check it against the sources. Print every cited `file:line` and confirm
    that the line says what the roadmap says it does. Do not trust the roadmap or the scripts in `docs/ch96/verify/`.
-2. For each edit, check that the rest of the document still agrees with it: a number, name or dependency changed in one
+2. Where a changed line states a derived number (a clock count, a delay in ns, a table, a growth between two settings),
+   recompute it yourself from the RTL or the arithmetic, cycle by cycle where needed, instead of accepting it. Say which
+   parts of a derivation you could not reproduce. (This item was added for the 2026-12-17 run, after a derived table in
+   an earlier fix turned out to describe the wrong signal.)
+3. For each edit, check that the rest of the document still agrees with it: a number, name or dependency changed in one
    place but not in another (summary, section 6, step tables, appendices, decisions, risks), or a step whose V1, V2 or V3
    no longer matches its Changes.
-3. Say whether the new or changed wording could still mislead a reader: a claim stronger than its evidence, or a "must"
+4. Say whether the new or changed wording could still mislead a reader: a claim stronger than its evidence, or a "must"
    that no source requires.
 
 Report format (plain text, most severe first, at most 15 findings): for each finding give the roadmap line or heading;
