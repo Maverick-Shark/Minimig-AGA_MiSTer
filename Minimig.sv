@@ -59,6 +59,12 @@ wire        forced_scandoubler;
 
 wire        io_strobe;
 wire        io_wait;
+`ifdef MISTER_CHAMELEON96
+// The userio memory-write path raises IO_WAIT until host_ack, which needs
+// clk7_en; that is frozen while the Amiga is held in reset, so keep the HPS
+// loader from deadlocking (Step 1 only).
+assign io_wait = 1'b0;
+`endif
 wire        io_fpga;
 wire        io_uio;
 wire [15:0] io_din;
@@ -227,6 +233,23 @@ always @(posedge CLK_50M) begin
 	end
 end
 
+`ifdef MISTER_CHAMELEON96
+// Chameleon96 bring-up, Step 1 (framework only): the Amiga is held in reset.
+// ch96_hold is replaced by the memory-calibration status in Step 6.
+wire ch96_hold = 1'b1;
+wire reset   = ch96_hold;
+wire reset_d = ch96_hold;
+
+// PSRAM bus idle until the controller arrives (Steps 3-6).
+assign PSRAM_SCLK     = 1'b0;
+assign PSRAM_CE_N     = 1'b1;
+assign PSRAM_SIO_OUT  = 4'b0000;
+assign PSRAM_SIO_OE   = 4'b0000;
+assign PSRAM2_SCLK    = 1'b0;
+assign PSRAM2_CE_N    = 1'b1;
+assign PSRAM2_SIO_OUT = 4'b0000;
+assign PSRAM2_SIO_OE  = 4'b0000;
+`else
 wire reset = ~locked | buttons[1] | RESET;
 
 reg reset_d;
@@ -241,6 +264,7 @@ always @(posedge clk_sys, posedge reset) begin
 		reset_d <= rs;
 	end
 end
+`endif
 
 //// amiga clocks ////
 wire       clk7_en;
@@ -559,6 +583,13 @@ chipdma_arb chipdma_arb
 wire [15:0] ram_dout2;
 wire        ram_ready2;
 
+`ifdef MISTER_CHAMELEON96
+// DDR3 stays idle while the Amiga is held in reset (Step 1).
+wire ch96_ddram_rd, ch96_ddram_we;
+assign DDRAM_RD = ch96_ddram_rd & ~ch96_hold;
+assign DDRAM_WE = ch96_ddram_we & ~ch96_hold;
+
+`endif
 ddram_ctrl ram2
 (
 	.sysclk       (clk_114         ),
@@ -574,10 +605,18 @@ ddram_ctrl ram2
 	.DDRAM_ADDR   (DDRAM_ADDR      ),
 	.DDRAM_DOUT   (DDRAM_DOUT      ),
 	.DDRAM_DOUT_READY(DDRAM_DOUT_READY),
+`ifdef MISTER_CHAMELEON96
+	.DDRAM_RD     (ch96_ddram_rd   ),
+`else
 	.DDRAM_RD     (DDRAM_RD        ),
+`endif
 	.DDRAM_DIN    (DDRAM_DIN       ),
 	.DDRAM_BE     (DDRAM_BE        ),
+`ifdef MISTER_CHAMELEON96
+	.DDRAM_WE     (ch96_ddram_we   ),
+`else
 	.DDRAM_WE     (DDRAM_WE        ),
+`endif
 
 	.mem2_address      (mem2_address),
 	.mem2_burstcount   (mem2_burstcount),
@@ -1018,7 +1057,11 @@ minimig minimig
 	.IO_UIO       (io_uio           ),
 	.IO_FPGA      (io_fpga          ),
 	.IO_STROBE    (io_strobe        ),
+`ifdef MISTER_CHAMELEON96
+	.IO_WAIT      (                 ),
+`else
 	.IO_WAIT      (io_wait          ),
+`endif
 	.IO_DIN       (io_din           ),
 	.IO_DOUT      (fpga_dout        ),
 

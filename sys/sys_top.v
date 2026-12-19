@@ -21,6 +21,9 @@
 
 module sys_top
 (
+`ifdef MISTER_CHAMELEON96
+	`include "ch96/sys_top_ports.vh"
+`else
 	/////////// CLOCK //////////
 	input         FPGA_CLK1_50,
 	input         FPGA_CLK2_50,
@@ -122,7 +125,11 @@ module sys_top
 
 	///////// USER IO ///////////
 	inout   [6:0] USER_IO
+`endif
 );
+`ifdef MISTER_CHAMELEON96
+	`include "ch96/sys_top_nets.vh"
+`endif
 
 //////////////////////  Secondary SD  ///////////////////////////////////
 wire SD_CS, SD_CLK, SD_MOSI, SD_MISO, SD_CD;
@@ -153,8 +160,14 @@ wire led_d =  led_disk[1]  ? ~led_disk[0]  : ~(led_disk[0] | gp_out[29]);
 wire led_u = ~led_user;
 wire led_locked;
 
+`ifdef MISTER_CHAMELEON96
+// Chameleon96: bits 1/3 carry the two RF LEDs (yellow=video-active, blue=always-on)
+// as active-high "1=lit" like bits 5/6, so UIO_LEDS overrides them.
+assign LED = (led_overtake & led_state) | (~led_overtake & {1'b0, led_locked, 1'b0, ~led_p, 1'b1, ~led_d, HDMI_TX_DE, ~led_u});
+`else
 //LEDs on de10-nano board
 assign LED = (led_overtake & led_state) | (~led_overtake & {1'b0,led_locked,1'b0, ~led_p, 1'b0, ~led_d, 1'b0, ~led_u});
+`endif
 
 wire [2:0] mcp_btn;
 wire       mcp_sdcd;
@@ -607,6 +620,9 @@ sysmem_lite sysmem
 	.reset_core_req(reset_req),
 	.reset_out(reset),
 	.clock(clk_100m),
+`ifdef MISTER_CHAMELEON96
+	.clk_50m(clk_50m),
+`endif
 
 	//DE10-nano has no reset signal on GPIO, so core has to emulate cold reset button.
 	.reset_hps_cold_req(btn_r),
@@ -713,7 +729,11 @@ wire         bob_deint;
 
 	ascal 
 	#(
+`ifdef MISTER_CHAMELEON96
+		.RAMBASE(32'h1E800000),
+`else
 		.RAMBASE(32'h20000000),
+`endif
 	`ifdef MISTER_SMALL_VBUF
 		.RAMSIZE(32'h00200000),
 	`else
@@ -1126,16 +1146,27 @@ reg  [31:0] adj_data;
 	wire cfg_ready = 1;
 `endif
 
+`ifdef MISTER_CHAMELEON96
+assign I2C2_SCL = hdmi_scl_en ? 1'b0 : 1'bZ;
+assign I2C2_SDA = hdmi_sda_en ? 1'b0 : 1'bZ;
+`else
 assign HDMI_I2C_SCL = hdmi_scl_en ? 1'b0 : 1'bZ;
 assign HDMI_I2C_SDA = hdmi_sda_en ? 1'b0 : 1'bZ;
+`endif
 
 wire hdmi_scl_en, hdmi_sda_en;
 cyclonev_hps_interface_peripheral_i2c hdmi_i2c
 (
 	.out_clk(hdmi_scl_en),
+`ifdef MISTER_CHAMELEON96
+	.scl(I2C2_SCL),
+	.out_data(hdmi_sda_en),
+	.sda(I2C2_SDA)
+`else
 	.scl(HDMI_I2C_SCL),
 	.out_data(hdmi_sda_en),
 	.sda(HDMI_I2C_SDA)
+`endif
 );
 
 `ifndef MISTER_DEBUG_NOHDMI
@@ -1180,7 +1211,11 @@ cyclonev_hps_interface_peripheral_i2c hdmi_i2c
 	wire [23:0] hdmi_data_osd;
 	wire        hdmi_de_osd, hdmi_vs_osd, hdmi_hs_osd;
 
+`ifdef MISTER_CHAMELEON96
+	osd #(.OSD_COLOR(1)) hdmi_osd
+`else
 	osd hdmi_osd
+`endif
 	(
 		.clk_sys(clk_sys),
 
@@ -1765,6 +1800,9 @@ wire [13:0] fb_stride;
 emu emu
 (
 	.CLK_50M(FPGA_CLK2_50),
+`ifdef MISTER_CHAMELEON96
+	.CLK_100M(clk_100m),
+`endif
 	.RESET(reset),
 	.HPS_BUS({f1, HDMI_TX_VS, 
 				 clk_100m, clk_ihdmi,
@@ -1858,6 +1896,20 @@ emu emu
 	.SDRAM_CLK(SDRAM_CLK),
 	.SDRAM_CKE(SDRAM_CKE),
 
+`ifdef MISTER_CHAMELEON96
+	.PSRAM_SCLK(PSRAM_SCLK),
+	.PSRAM_CE_N(PSRAM_CE_N),
+	.PSRAM_SIO_OUT(PSRAM_SIO_OUT),
+	.PSRAM_SIO_OE(PSRAM_SIO_OE),
+	.PSRAM_SIO_IN(PSRAM_SIO_IN),
+
+	.PSRAM2_SCLK(PSRAM2_SCLK),
+	.PSRAM2_CE_N(PSRAM2_CE_N),
+	.PSRAM2_SIO_OUT(PSRAM2_SIO_OUT),
+	.PSRAM2_SIO_OE(PSRAM2_SIO_OE),
+	.PSRAM2_SIO_IN(PSRAM2_SIO_IN),
+
+`endif
 `ifdef MISTER_DUAL_SDRAM
 	.SDRAM2_DQ(SDRAM2_DQ),
 	.SDRAM2_A(SDRAM2_A),
@@ -1889,6 +1941,10 @@ emu emu
 	.USER_OUT(user_out),
 	.USER_IN(user_in)
 );
+`ifdef MISTER_CHAMELEON96
+
+	`include "ch96/sys_top_fan.vh"
+`endif
 
 endmodule
 

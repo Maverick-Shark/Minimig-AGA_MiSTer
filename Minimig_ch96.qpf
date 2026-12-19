@@ -1,0 +1,4 @@
+# Quartus project for the Chameleon96 port. Quartus 17.0.x is mandatory
+# (same as the DE10-Nano build). See docs/ch96/ROADMAP.md.
+QUARTUS_VERSION = "17.0"
+PROJECT_REVISION = "Minimig_ch96"

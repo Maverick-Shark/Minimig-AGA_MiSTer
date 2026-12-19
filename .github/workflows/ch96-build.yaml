@@ -1,0 +1,71 @@
+# Chameleon96 build-only CI (roadmap Step 1). No release is published here;
+# the release workflow (template ch96-core.yml) is added in Step 13.
+name: ch96-build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ ch96 ]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc || true
+          df -h /
+
+      - name: Pull Quartus 17.0 image
+        run: docker pull raetro/quartus:17.0
+
+      - name: Prepare project (17.0 does not know the multicorner option)
+        run: sed -i '/TIMING_ANALYZER_MULTICORNER_ANALYSIS/d' Minimig_ch96.qsf
+
+      - name: Compile Minimig_ch96
+        run: >
+          docker run --rm -v "$GITHUB_WORKSPACE":/build -w /build raetro/quartus:17.0
+          quartus_sh --flow compile Minimig_ch96
+
+      - name: Report checks (Step 1 V2)
+        if: always()
+        run: |
+          ls -la output_files || true
+          grep -h "Top-level Entity Name" output_files/*.map.rpt || true
+          grep -h "Error (" output_files/*.rpt | head -50 || true
+
+      - name: Upload reports and bitstream
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: ch96-build
+          path: |
+            output_files/*.rbf
+            output_files/*.rpt
+            output_files/*.summary
+          if-no-files-found: warn
+
+  de10-baseline-map:
+    # Analysis & Synthesis of the DE10 revision must not change (macro off).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+      - run: docker pull raetro/quartus:17.0
+      - name: Map DE10 revision
+        run: >
+          docker run --rm -v "$GITHUB_WORKSPACE":/build -w /build raetro/quartus:17.0
+          sh -c "quartus_sh -t sys/build_id.tcl Minimig Minimig && quartus_map Minimig"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: de10-map
+          path: output_files/*.map.*
