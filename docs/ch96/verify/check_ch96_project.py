@@ -311,6 +311,7 @@ if trd('sys/sysmem.sv') is not None:
               r'^//+ ?(CLOCK|HDMI|SDR|PSRAM|VGA|AUDIO|SDIO|I/O|ADC|MB |USER IO)',
               r'AUDIO_(SPDIF|R|L) +=? ?av_dis \? 1\'bZ : \(SW\[0\] \| mcp_en\)',  # combinational audio
               r'^output FAN_PWM',
+              r'^wire sd_cd = SDCD_SPDIF',                  # constant card-detect in ch96 mode
               r'HDMI_I2C_S(CL|DA)',                         # renamed to the I2C2 pads
           ),
           allow_mine_only=(
@@ -333,6 +334,12 @@ check('7c hps_ch96.tcl places uart and hdmi_i2c only (no spi atom: ALSA disabled
       'HPSINTERFACEPERIPHERALUART_X52_Y67_N111' in rd('ch96/hps_ch96.tcl')
       and 'HPSINTERFACEPERIPHERALI2C_X52_Y60_N111' in rd('ch96/hps_ch96.tcl')
       and 'SPIMASTER' not in rd('ch96/hps_ch96.tcl'))
+
+sdc = rd('Minimig_ch96.sdc')
+check('7d sdc: root-level names (no *| prefix on hdmi_i2c/pll_hdmi/pll_audio)',
+      not re.search(r'\*\|(hdmi_i2c|pll_hdmi|pll_audio)\|', sdc) and 'hdmi_i2c|out_clk' in sdc)
+check('7e SDCD_SPDIF has a single driver in ch96 mode (tri-state in sys_top.v only)',
+      not re.search(r'SDCD_SPDIF\s*=\s*1', top_on) and len(re.findall(r'assign\s+SDCD_SPDIF', top_on)) == 1)
 
 fails = [r for r in results if not r[1]]
 print('\n%d checks, %d passed, %d failed' % (len(results), len(results) - len(fails), len(fails)))

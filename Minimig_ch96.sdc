@@ -5,7 +5,7 @@
 # Specify root clocks
 create_clock -period "50.0 MHz"  [get_pins -compatibility_mode *|h2f_user1_clk] -name h2f_user1_clk
 create_clock -period "100.0 MHz" [get_pins -compatibility_mode *|h2f_user0_clk]
-create_clock -period "10.0 MHz"  [get_pins -compatibility_mode *|hdmi_i2c|out_clk] -name hdmi_sck
+create_clock -period "10.0 MHz"  [get_pins -compatibility_mode hdmi_i2c|out_clk] -name hdmi_sck
 
 derive_pll_clocks
 derive_clock_uncertainty
@@ -13,8 +13,8 @@ derive_clock_uncertainty
 # Decouple different clock groups (to simplify routing)
 set_clock_groups -exclusive \
    -group [get_clocks { *|pll|pll_inst|altera_pll_i|*[*].*|divclk}] \
-   -group [get_clocks { *|pll_hdmi|pll_hdmi_inst|altera_pll_i|*|*[*].*|divclk}] \
-   -group [get_clocks { *|pll_audio|pll_audio_inst|altera_pll_i|*[*].*|divclk}] \
+   -group [get_clocks { pll_hdmi|pll_hdmi_inst|altera_pll_i|*|*[*].*|divclk}] \
+   -group [get_clocks { pll_audio|pll_audio_inst|altera_pll_i|*[*].*|divclk}] \
    -group [get_clocks { hdmi_sck}] \
    -group [get_clocks { *|h2f_user0_clk}] \
    -group [get_clocks { h2f_user1_clk}]

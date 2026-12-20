@@ -42,3 +42,8 @@ any clone it does not find (`--clone template=DIR` points it elsewhere). Each sk
 - A failed check blocks the step. After a fix that touches the step's files, the three checks run again.
 - The log is committed after the commit it describes, so the hash in a row is a commit that already exists.
 - Checks for later steps are added as `check_*.py` files named in the roadmap, with the step that introduces them.
+
+## Step 1
+
+- `check_ch96_project.py` (V1 [SBX], 35 checks): `python3 -I docs/ch96/verify/check_ch96_project.py`. Macro-off equivalence with the DE10 baseline, project files, port/net/instance consistency, file closure, drift against the template, SDC and single-driver regressions. Needs `git submodule update --init` for the template checks.
+- `review_step1.md`: prompt for the independent reviewer (V3 [REV], extra to the board test).

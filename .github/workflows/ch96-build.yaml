@@ -26,7 +26,7 @@ jobs:
       - name: Pull Quartus 17.0 image
         run: docker pull raetro/quartus:17.0
 
-      - name: Prepare project (17.0 does not know the multicorner option)
+      - name: Prepare project (strip the multicorner option if present; 17.0 rejects it)
         run: sed -i '/TIMING_ANALYZER_MULTICORNER_ANALYSIS/d' Minimig_ch96.qsf
 
       - name: Compile Minimig_ch96
@@ -53,19 +53,31 @@ jobs:
           if-no-files-found: warn
 
   de10-baseline-map:
-    # Analysis & Synthesis of the DE10 revision must not change (macro off).
+    # Analysis & Synthesis of the DE10 revision must equal the baseline commit's.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
         with:
           submodules: recursive
+          fetch-depth: 0
       - run: docker pull raetro/quartus:17.0
-      - name: Map DE10 revision
-        run: >
-          docker run --rm -v "$GITHUB_WORKSPACE":/build -w /build raetro/quartus:17.0
-          sh -c "quartus_sh -t sys/build_id.tcl Minimig Minimig && quartus_map Minimig"
+      - name: Map head and baseline
+        run: |
+          git worktree add ../base 7251946
+          for d in "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/../base"; do
+            docker run --rm -v "$d":/build -w /build raetro/quartus:17.0 \
+              sh -c "quartus_sh -t sys/build_id.tcl Minimig Minimig && quartus_map Minimig"
+          done
+          for d in "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/../base"; do
+            grep -E "Total (logic elements|registers|memory bits|block memory bits|DSP)|Total combinational" "$d"/output_files/Minimig.map.rpt \
+              | sed 's/;/ /g' | sort -u > "$d"/map_summary.txt || true
+          done
+          cat "$GITHUB_WORKSPACE/map_summary.txt"
+          diff "$GITHUB_WORKSPACE/map_summary.txt" "$GITHUB_WORKSPACE/../base/map_summary.txt" && echo "DE10 map summary identical"
       - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: de10-map
-          path: output_files/*.map.*
+          path: |
+            output_files/*.map.*
+            map_summary.txt

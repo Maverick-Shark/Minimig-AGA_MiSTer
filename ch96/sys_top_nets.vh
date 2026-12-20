@@ -51,7 +51,7 @@ wire        BTN_RESET = 1'b1;
 // ---- secondary SD SPI / MCP23009 / ADC / keys / switches / USER_IO ----
 wire        SD_SPI_CS, SD_SPI_CLK, SD_SPI_MOSI;
 wire        SD_SPI_MISO = 1'b0;
-wire        SDCD_SPDIF  = 1'b1;
+wire        SDCD_SPDIF;   // driven (tri-state) by sys_top only; card-detect constant is in sys_top.v
 wire        IO_SCL, IO_SDA;
 wire        ADC_SCK, ADC_SDI, ADC_CONVST;
 wire        ADC_SDO = 1'b0;
