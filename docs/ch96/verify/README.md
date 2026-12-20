@@ -45,5 +45,6 @@ any clone it does not find (`--clone template=DIR` points it elsewhere). Each sk
 
 ## Step 1
 
-- `check_ch96_project.py` (V1 [SBX], 35 checks): `python3 -I docs/ch96/verify/check_ch96_project.py`. Macro-off equivalence with the DE10 baseline, project files, port/net/instance consistency, file closure, drift against the template, SDC and single-driver regressions. Needs `git submodule update --init` for the template checks.
+- `check_ch96_project.py` (V1 [SBX]): `python3 -I docs/ch96/verify/check_ch96_project.py`. Macro-off equivalence with the DE10 baseline, project files, port/net/instance consistency, a net lint of the ch96-mode `sys_top` (calibrated on the DE10 text), pad wiring, loan I/O map and constants against `template:sys/ch96_top.sv`, file closure, drift against the template, SDC and workflow checks. Needs `git submodule update --init` for the template checks.
+- `ci_check_map.py` (V2 [QRT], runs in CI on the Quartus map report; `--selftest` runs here on synthetic fragments) and `ci_sta_report.tcl` (report-only SDC collection counts).
 - `review_step1.md`: prompt for the independent reviewer (V3 [REV], extra to the board test).

@@ -10,7 +10,24 @@ on:
 permissions:
   contents: read
 
+env:
+  QUARTUS_IMAGE: raetro/quartus:17.0
+
 jobs:
+  static:
+    # V1: needs the full history (the checks read the baseline commit with git show)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+          fetch-depth: 0
+      - name: Static checks
+        run: |
+          python3 -I docs/ch96/verify/check_ch96_project.py
+          python3 -I docs/ch96/verify/check_roadmap.py --quiet
+          python3 -I docs/ch96/verify/ci_check_map.py --selftest
+
   build:
     runs-on: ubuntu-latest
     steps:
@@ -21,25 +38,48 @@ jobs:
       - name: Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc || true
+          sudo docker image prune --all --force || true
           df -h /
 
       - name: Pull Quartus 17.0 image
-        run: docker pull raetro/quartus:17.0
-
-      - name: Prepare project (strip the multicorner option if present; 17.0 rejects it)
-        run: sed -i '/TIMING_ANALYZER_MULTICORNER_ANALYSIS/d' Minimig_ch96.qsf
+        run: docker pull "$QUARTUS_IMAGE"
 
       - name: Compile Minimig_ch96
-        run: >
-          docker run --rm -v "$GITHUB_WORKSPACE":/build -w /build raetro/quartus:17.0
-          quartus_sh --flow compile Minimig_ch96
+        run: |
+          # strip the multicorner option if present (17.0 rejects it); only in this working copy
+          sed -i '/TIMING_ANALYZER_MULTICORNER_ANALYSIS/d' Minimig_ch96.qsf
+          docker run --rm -v "$GITHUB_WORKSPACE":/build -w /build "$QUARTUS_IMAGE" \
+            quartus_sh --flow compile Minimig_ch96
 
-      - name: Report checks (Step 1 V2)
+      - name: Report checks (Step 1 V2, strict)
+        run: |
+          ls -la output_files
+          grep -h "Top-level Entity Name" output_files/*.map.rpt || true
+          ERR=$(cat output_files/Minimig_ch96.*.rpt | grep -E '^Error \(' | sort -u | head -40 || true)
+          [ -z "$ERR" ] || { echo "$ERR"; exit 1; }
+          python3 -I docs/ch96/verify/ci_check_map.py output_files/Minimig_ch96.map.rpt \
+            --rbf output_files/Minimig_ch96.rbf
+
+      - name: SDC collections (report-only)
+        continue-on-error: true
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE":/build -w /build "$QUARTUS_IMAGE" \
+            quartus_sta -t docs/ch96/verify/ci_sta_report.tcl | tee sta_report.txt | grep "CH96-STA" || true
+
+      - name: Timing summary (report-only until Step 11)
         if: always()
         run: |
-          ls -la output_files || true
-          grep -h "Top-level Entity Name" output_files/*.map.rpt || true
-          grep -h "Error (" output_files/*.rpt | head -50 || true
+          STA=output_files/Minimig_ch96.sta.rpt
+          [ -f "$STA" ] || { echo "No timing report" >> "$GITHUB_STEP_SUMMARY"; exit 0; }
+          {
+            echo "## Minimig_ch96 - timing (slow model)"
+            echo '```'
+            for s in "Setup Summary" "Hold Summary" "Recovery Summary" "Removal Summary"; do
+              echo "== $s"
+              sed -n "/; .*Model $s/,/^\$/p" "$STA" | grep -E '^; (Slow|Fast)|^; [a-z_]' | cut -c1-110 || true
+            done
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload reports and bitstream
         if: always()
@@ -50,30 +90,33 @@ jobs:
             output_files/*.rbf
             output_files/*.rpt
             output_files/*.summary
+            sta_report.txt
           if-no-files-found: warn
 
   de10-baseline-map:
-    # Analysis & Synthesis of the DE10 revision must equal the baseline commit's.
+    # Analysis & Synthesis of the DE10 revision must equal the baseline commit's (macro off).
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
         with:
           submodules: recursive
           fetch-depth: 0
-      - run: docker pull raetro/quartus:17.0
+      - run: docker pull "$QUARTUS_IMAGE"
       - name: Map head and baseline
         run: |
           git worktree add ../base 7251946
           for d in "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/../base"; do
-            docker run --rm -v "$d":/build -w /build raetro/quartus:17.0 \
+            docker run --rm -v "$d":/build -w /build "$QUARTUS_IMAGE" \
               sh -c "quartus_sh -t sys/build_id.tcl Minimig Minimig && quartus_map Minimig"
           done
           for d in "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/../base"; do
-            grep -E "Total (logic elements|registers|memory bits|block memory bits|DSP)|Total combinational" "$d"/output_files/Minimig.map.rpt \
-              | sed 's/;/ /g' | sort -u > "$d"/map_summary.txt || true
+            awk '/; Analysis & Synthesis Resource Usage Summary/{f=1;next} f&&/^\+[-+]+\+$/{c++; if(c==3)exit} f{print}' \
+              "$d"/output_files/Minimig.map.rpt > "$d"/map_summary.txt
+            test "$(wc -l < "$d"/map_summary.txt)" -gt 5 || { echo "empty resource summary in $d"; exit 1; }
           done
           cat "$GITHUB_WORKSPACE/map_summary.txt"
-          diff "$GITHUB_WORKSPACE/map_summary.txt" "$GITHUB_WORKSPACE/../base/map_summary.txt" && echo "DE10 map summary identical"
+          diff "$GITHUB_WORKSPACE/map_summary.txt" "$GITHUB_WORKSPACE/../base/map_summary.txt" \
+            && echo "DE10 map summary identical to baseline 7251946"
       - uses: actions/upload-artifact@v6
         if: always()
         with:

@@ -341,6 +341,178 @@ check('7d sdc: root-level names (no *| prefix on hdmi_i2c/pll_hdmi/pll_audio)',
 check('7e SDCD_SPDIF has a single driver in ch96 mode (tri-state in sys_top.v only)',
       not re.search(r'SDCD_SPDIF\s*=\s*1', top_on) and len(re.findall(r'assign\s+SDCD_SPDIF', top_on)) == 1)
 
+# ---------------------------------------------------------------- check 8: net-level lint of ch96-mode sys_top
+# A small tokenizer-based lint (no Verilog tool is available here). It is calibrated by running the same
+# analysis on the DE10 baseline text (with the ch96 build's other macros) and only failing on NEW findings.
+KEYWORDS = set('''module endmodule input output inout wire reg integer genvar localparam parameter logic tri assign
+always initial begin end if else case casez casex endcase default for while repeat forever posedge negedge or and not
+nand nor xor xnor buf function endfunction task endtask generate endgenerate defparam signed unsigned supply0 supply1
+real time event wait disable force release fork join automatic bit byte int shortint longint var tri0 tri1 triand trior
+wand wor return break continue do'''.split())
+
+
+def _strip(t):
+    t = re.sub(r'/\*.*?\*/', ' ', t, flags=re.S)
+    t = re.sub(r'//[^\n]*', '', t)
+    t = re.sub(r'"(?:\\.|[^"\\])*"', '""', t)
+    return re.sub(r'`\w+', '', t)
+
+
+def _top_module(t):
+    m = re.search(r'\bmodule\s+sys_top\b(.*?)\bendmodule\b', _strip(t), re.S)
+    return m.group(0)
+
+
+def _split_top(s2):
+    depth, cur, parts = 0, '', []
+    for ch in s2:
+        if ch in '([{':
+            depth += 1
+        if ch in ')]}':
+            depth -= 1
+        if ch == ',' and depth == 0:
+            parts.append(cur)
+            cur = ''
+        else:
+            cur += ch
+    parts.append(cur)
+    return parts
+
+
+def lint(text):
+    body = _top_module(text)
+    h = re.search(r'\bmodule\s+sys_top\s*\((.*?)\)\s*;', body, re.S)
+    rest = body[h.end():]
+    occ, width, inits = [], {}, set()
+    for item in h.group(1).split(','):
+        item = re.sub(r'\s+', ' ', item.strip())
+        m = re.match(r'(input|output|inout)\s*(reg|wire)?\s*(\[[^\]]*\])?\s*(\w+)$', item)
+        if m:
+            occ.append(m.group(4))
+            width[m.group(4)] = (m.group(3) or '').replace(' ', '')
+    kinds = {}
+    for m in re.finditer(r'\b(wire|reg|integer|genvar|localparam|parameter|logic|tri)\b([^;]*);', rest):
+        kind, body_s = m.group(1), m.group(2)
+        w = re.match(r'\s*(?:signed\s*)?(\[[^\]]*\])?', body_s)
+        for part in _split_top(body_s[w.end():]):
+            nm = re.match(r'\s*(\w+)', part)
+            if nm:
+                occ.append(nm.group(1))
+                kinds[nm.group(1)] = kind
+                if kind in ('wire', 'tri', 'logic'):
+                    width.setdefault(nm.group(1), (w.group(1) or '').replace(' ', ''))
+                    if '=' in part:
+                        inits.add(nm.group(1))
+    declared = set(occ)
+    inst = set(re.findall(r':\s*(\w+)', rest))
+    for m in re.finditer(r'\b(\w+)\s*(?:#\s*\([^;]*?\)\s*)?(\w+)\s*\(\s*(?:\.|\n|\))', rest):
+        if m.group(1) not in KEYWORDS:
+            inst.add(m.group(2))
+            inst.add(m.group(1))
+    r2 = re.sub(r'\.\s*\w+\s*\(', ' (', rest)
+    r2 = re.sub(r"\d*'[sS]?[bBoOdDhH][0-9a-fA-F_xXzZ?]+", ' 0 ', r2)
+    r2 = re.sub(r'\$\w+', ' ', r2)
+    used = set(re.findall(r'\b[A-Za-z_]\w*\b', r2))
+    undeclared = sorted(u for u in used if u not in declared and u not in inst and u not in KEYWORDS)
+    from collections import Counter
+    dups = sorted(n for n, c in Counter(occ).items() if c > 1)
+    assigns = Counter()
+    bits = Counter()
+    for m in re.finditer(r'\bassign\b\s*(?:#\s*\d+\s*)?([^;=]*?)=(?!=)', rest):
+        lhs = m.group(1)
+        for b in re.finditer(r'\b([A-Za-z_]\w*)\s*\[(\d+)\]', lhs):
+            bits[(b.group(1), b.group(2))] += 1
+        for nm in re.findall(r'\b[A-Za-z_]\w*\b', re.sub(r'\[[^\]]*\]', '', lhs)):
+            assigns[nm] += 1
+    return dict(width=width, undeclared=undeclared, dups=dups, inits=inits, assigns=assigns, bits=bits)
+
+
+OPTS_ALL = set(CH96_MACROS) | {'MISTER_DUAL_SDRAM', 'MISTER_DEBUG_NOHDMI', 'MISTER_SMALL_VBUF'}
+L_on = lint(top_on)
+L_base = lint(preprocess(base_text('sys/sys_top.v'), OPTS_ALL - {MACRO}, set(CH96_MACROS) - {MACRO}))
+new_undecl = [u for u in L_on['undeclared'] if u not in L_base['undeclared']]
+check('8a no new undeclared identifier in ch96-mode sys_top (vs DE10 baseline lint noise: %d names)'
+      % len(L_base['undeclared']), not new_undecl, ' '.join(new_undecl))
+new_dups = [d for d in L_on['dups'] if d not in L_base['dups']]
+check('8b no name is declared twice in ch96-mode sys_top', not new_dups, ' '.join(new_dups))
+wmis = [(n, L_base['width'][n], L_on['width'][n]) for n in L_base['width']
+        if n in L_on['width'] and L_base['width'][n] != L_on['width'][n]]
+check('8c every replacement net has the width of the DE10 port it replaces', not wmis, str(wmis))
+conf = sorted(n for n in L_on['inits'] if L_on['assigns'].get(n))
+check('8d no net has both an initialiser and an assign (double driver)', not conf, ' '.join(conf))
+dupbits = sorted('%s[%s]' % k for k, v in L_on['bits'].items() if v > 1)
+check('8e no bit of any net is assigned twice (loan_io_*, PSRAM*_SIO_IN, ...)', not dupbits, ' '.join(dupbits))
+newmulti = sorted(n for n, v in L_on['assigns'].items() if v > 1 and v > L_base['assigns'].get(n, 0)
+                  and not any(k[0] == n for k in L_on['bits']))
+check('8f no whole-net assigned in two places beyond the baseline', not newmulti, ' '.join(newmulti))
+
+def _loan(t):
+    d = {}
+    for m in re.finditer(r'assign\s+(loan_io_(?:out|oe))\[(\d+)\]\s*=\s*([^;]+);', t):
+        d[(m.group(1), int(m.group(2)))] = re.sub(r'\s+', '', m.group(3)).replace('led[', 'LED[')
+    for m in re.finditer(r'assign\s+([\w\[\]]+)\s*=\s*loan_io_in\[(\d+)\]\s*;', t):
+        d[('in', int(m.group(2)))] = re.sub(r'\s+', '', m.group(1))
+    return d
+
+if os.path.exists(os.path.join(ROOT, 'template/sys/ch96_top.sv')):
+    lt, lm = _loan(rd('template/sys/ch96_top.sv')), _loan(nets)
+    check('8g loan I/O map (LEDs, PSRAM 1 and 2, fan) equals template/sys/ch96_top.sv', lt == lm,
+          'only-template=%s only-mine=%s' % (sorted(set(lt) - set(lm))[:5], sorted(set(lm) - set(lt))[:5]))
+else:
+    check('8g loan I/O map equals the template (submodule present)', False, 'run: git submodule update --init')
+
+# 8h/8i: pad wiring and constants against the instance in template/sys/ch96_top.sv (independent derivation)
+if os.path.exists(os.path.join(ROOT, 'template/sys/ch96_top.sv')):
+    tt = _strip(rd('template/sys/ch96_top.sv'))
+    inst_m = re.search(r'\bsys_top\s+\w+\s*\((.*?)\n\s*\)\s*;', tt, re.S)
+    pairs = re.findall(r'\.(\w+)\s*\(\s*([^()]*?)\s*\)', inst_m.group(1))
+    tmap = {a: b.strip() for a, b in pairs}
+    pad_ports = set(ch96_ports)
+    exp = {}
+    for core, expr in tmap.items():
+        if expr in pad_ports and core not in ('HDMI_I2C_SCL', 'HDMI_I2C_SDA'):
+            exp[expr] = core                     # pad <- core signal (whole-signal pads)
+    for m in re.finditer(r'assign\s+(LCD_[RGB]|LED_YELLOW|LED_BLUE)\s*=\s*(\w+)(\[[^\]]*\])?\s*;', tt):
+        core = {'hdmi_d': 'HDMI_TX_D', 'led': 'LED'}[m.group(2)]
+        exp[m.group(1)] = core + (m.group(3) or '')
+    got = {m.group(1): re.sub(r'\s+', '', m.group(2)) for m in
+           re.finditer(r'^assign\s+(\w+)\s*=\s*([^;]+);', nets, re.M)
+           if m.group(1) in pad_ports}
+    bad = ['%s: template %s, mine %s' % (k, v, got.get(k)) for k, v in sorted(exp.items()) if got.get(k) != v]
+    check('8h every pad is driven by the same core signal/slice as in template ch96_top.sv (%d pads)' % len(exp),
+          not bad and len(exp) >= 13, '; '.join(bad))
+    consts = {a: b for a, b in tmap.items() if re.fullmatch(r"\d+'[bdh][01]+", b)}
+    consts.update({'FPGA_CLK1_50': 'clk_50m', 'FPGA_CLK2_50': 'clk_50m', 'FPGA_CLK3_50': 'clk_50m'}
+                  if all(tmap.get(k) == 'clk_50m' for k in ('FPGA_CLK1_50', 'FPGA_CLK2_50', 'FPGA_CLK3_50')) else {})
+    badc = []
+    for name, val in sorted(consts.items()):
+        mm_ = re.search(r'^wire\s*(?:\[[^\]]*\])?\s*%s\s*=\s*([^;]+);' % name, nets, re.M)
+        if not mm_ or re.sub(r'\s+', '', mm_.group(1)) != val:
+            badc.append('%s: template %s, mine %s' % (name, val, mm_.group(1) if mm_ else None))
+    sd = tmap.get('SDCD_SPDIF')                  # template wires it to a constant-1 net; mine: sd_cd in sys_top.v
+    check('8i constants of the DE10-only inputs equal the template instance (%d)' % len(consts),
+          not badc and sd is not None and "1'b1" in tt, '; '.join(badc))
+else:
+    check('8h/8i pad wiring and constants against the template', False, 'run: git submodule update --init')
+
+ci_files = ['docs/ch96/verify/ci_check_map.py', 'docs/ch96/verify/ci_sta_report.tcl']
+check('7f every script the workflow calls exists',
+      all(f in wf and os.path.exists(os.path.join(ROOT, f)) for f in ci_files),
+      ' '.join(f for f in ci_files if f not in wf or not os.path.exists(os.path.join(ROOT, f))))
+st = subprocess.run([sys.executable, '-I', os.path.join(ROOT, 'docs/ch96/verify/ci_check_map.py'), '--selftest'],
+                    capture_output=True, text=True)
+check('7g ci_check_map.py selftest passes (synthetic report fragments)', st.returncode == 0, st.stdout[-300:])
+try:
+    import yaml
+    wfd = yaml.safe_load(wf)
+    jobs = wfd.get('jobs', {})
+    check('7h workflow YAML parses; jobs static/build/de10-baseline-map; the jobs that read git history fetch it',
+          set(jobs) == {'static', 'build', 'de10-baseline-map'} and
+          all(any(s.get('with', {}).get('fetch-depth') == 0 for s in jobs[j]['steps'])
+              for j in ('static', 'de10-baseline-map')))
+except ImportError:
+    check('7h workflow YAML (PyYAML not installed: textual check)', 'fetch-depth: 0' in wf and 'jobs:' in wf)
+
 fails = [r for r in results if not r[1]]
 print('\n%d checks, %d passed, %d failed' % (len(results), len(results) - len(fails), len(fails)))
 sys.exit(1 if fails else 0)

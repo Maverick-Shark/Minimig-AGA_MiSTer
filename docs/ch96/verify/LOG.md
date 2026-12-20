@@ -21,7 +21,7 @@ row stays. Each row names the commit the check ran on, and this file is committe
 | 2026-12-16 to 2026-12-17 | 0 | checker mutation tests | copies of the roadmap with one checked fact changed, run through `check_roadmap.py --roadmap` | `6bb60a4`, `42b8f76`, `38c4765` | PASS | Each mutation of a checked fact fails exactly one check (a number word, the NTSC text, the Q13 name, "three commits newer", the latency tables, the clock periods, file:line citations, the CSV name, the bare frame sizes, a bare file name); a broken Step 11 dependency fails the gate-closure check for Steps 11 to 13; a whitespace-only edit fails none. Not part of the repository |
 | 2026-12-19 | 1 | V1 static [SBX] | `python3 -I docs/ch96/verify/check_ch96_project.py` | `9db3a27` | PASS | 33 checks, 0 failed. Mutation tests: removing a PSRAM connection, changing the DE10 text and removing a qsf macro each make it fail |
 | 2026-12-20 | 1 | V3 independent [REV] | one reviewer agent (Sonnet-class) with `review_step1.md`, 32 tool calls | `9db3a27` | FINDINGS ANSWERED | 6 findings: 2 medium fixed (SDC `*\|` prefixes that do not match at the root; `SDCD_SPDIF` driven twice), 1 low fixed (DE10 baseline map job now compares with `7251946`), 1 low fixed (step name), 2 low accepted (the template's `LED_` false-path typo is not copied; roadmap wording) |
-| 2026-12-20 | 1 | V1 static [SBX] | same script, now with checks 7d and 7e for the two medium findings | this commit | PASS | 35 checks, 0 failed; `check_roadmap.py` 134 checks PASS |
+| 2026-12-20 | 1 | V1 static [SBX] | same script, now with checks 7d and 7e for the two medium findings | `38e9185` | PASS | 35 checks, 0 failed; `check_roadmap.py` 134 checks PASS |
 
 ## Not run so far
 
