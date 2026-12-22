@@ -60,9 +60,13 @@ wire        forced_scandoubler;
 wire        io_strobe;
 wire        io_wait;
 `ifdef MISTER_CHAMELEON96
-// The userio memory-write path raises IO_WAIT until host_ack, which needs
-// clk7_en; that is frozen while the Amiga is held in reset, so keep the HPS
-// loader from deadlocking (Step 1 only).
+// Step 1 only: the Amiga is held in reset and nothing consumes the HPS memory
+// writes. userio raises IO_WAIT on a memory write and releases it on the
+// falling edge of host_ack, i.e. after a host bus cycle of the reset core,
+// which Step 1 does not exercise. Do not let a stuck wait stall the HPS loader.
+// Writes may be overwritten inside userio while IO_WAIT is not honoured; that
+// is harmless while the core is held in reset. Step 6 restores the minimig
+// IO_WAIT output (held high until the memory calibration is done).
 assign io_wait = 1'b0;
 `endif
 wire        io_fpga;

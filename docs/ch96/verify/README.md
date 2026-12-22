@@ -45,6 +45,7 @@ any clone it does not find (`--clone template=DIR` points it elsewhere). Each sk
 
 ## Step 1
 
-- `check_ch96_project.py` (V1 [SBX]): `python3 -I docs/ch96/verify/check_ch96_project.py`. Macro-off equivalence with the DE10 baseline, project files, port/net/instance consistency, a net lint of the ch96-mode `sys_top` (calibrated on the DE10 text), pad wiring, loan I/O map and constants against `template:sys/ch96_top.sv`, file closure, drift against the template, SDC and workflow checks. Needs `git submodule update --init` for the template checks.
-- `ci_check_map.py` (V2 [QRT], runs in CI on the Quartus map report; `--selftest` runs here on synthetic fragments) and `ci_sta_report.tcl` (report-only SDC collection counts).
+- `check_ch96_project.py` (V1 [SBX]): `python3 -I docs/ch96/verify/check_ch96_project.py`. Macro-off equivalence with the DE10 baseline, project files, port/net/instance consistency, the scaler `RAMBASE`, a net lint of the ch96-mode `sys_top` (undeclared, duplicate, width, double driver, net read without a driver; calibrated on the DE10 text), pad wiring, loan I/O map and constants against `template:sys/ch96_top.sv`, file closure, drift against the template, SDC and workflow checks. Needs `git submodule update --init` for the template checks.
+- `ci_check_map.py` (V2 [QRT], runs in CI on the Quartus map report; `--selftest` runs here on 13 synthetic fragments: indented and full-path names, table of contents and decoy tables, CRLF, nested or second-root `emu:emu`) and `ci_sta_report.tcl` (report-only SDC collection counts).
 - `review_step1.md`: prompt for the independent reviewer (V3 [REV], extra to the board test).
+- `review_step1_round2.md`: prompt for the second review round after the first fixes (what the reviewer must check again, and what was already answered).

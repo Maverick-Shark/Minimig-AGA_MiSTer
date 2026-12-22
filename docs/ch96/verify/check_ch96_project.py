@@ -235,6 +235,10 @@ check('4g PSRAM ports of emu are all driven by Minimig.sv in ch96 mode',
           ['PSRAM_SCLK', 'PSRAM_CE_N', 'PSRAM_SIO_OUT', 'PSRAM_SIO_OE',
            'PSRAM2_SCLK', 'PSRAM2_CE_N', 'PSRAM2_SIO_OUT', 'PSRAM2_SIO_OE']))
 
+rambase = re.findall(r"\.RAMBASE\(\s*(32'h[0-9A-Fa-f]+)\s*\)", top_on)
+check("4h ascal RAMBASE is 32'h1E800000 in ch96 mode (as template sys_top.v; DE10 keeps 32'h20000000 by 1a)",
+      rambase == ["32'h1E800000"], str(rambase))
+
 # ---------------------------------------------------------------- check 5
 def qip_files(path, extra_vars=None):
     files = []
@@ -424,7 +428,22 @@ def lint(text):
             bits[(b.group(1), b.group(2))] += 1
         for nm in re.findall(r'\b[A-Za-z_]\w*\b', re.sub(r'\[[^\]]*\]', '', lhs)):
             assigns[nm] += 1
-    return dict(width=width, undeclared=undeclared, dups=dups, inits=inits, assigns=assigns, bits=bits)
+    # a wire that is read but has no driver at all: no assign, no initialiser and no appearance inside
+    # any instance port connection (which may be an output).  Conservative: a net only wired to an
+    # instance input counts as driven, so this never reports a net that something might drive.
+    conn_ids = set()
+    for m in re.finditer(r'\.\s*\w+\s*\(', rest):
+        i, depth = m.end(), 1
+        while i < len(rest) and depth:
+            depth += (rest[i] == '(') - (rest[i] == ')')
+            i += 1
+        conn_ids.update(re.findall(r'\b[A-Za-z_]\w*\b', rest[m.end():i - 1]))
+    occ_count = Counter(re.findall(r'\b[A-Za-z_]\w*\b', r2))
+    undriven = sorted(n for n, k in kinds.items()
+                      if k in ('wire', 'tri', 'logic') and n not in inits and not assigns.get(n)
+                      and n not in conn_ids and occ_count.get(n, 0) >= 2)
+    return dict(width=width, undeclared=undeclared, dups=dups, inits=inits, assigns=assigns, bits=bits,
+                undriven=undriven)
 
 
 OPTS_ALL = set(CH96_MACROS) | {'MISTER_DUAL_SDRAM', 'MISTER_DEBUG_NOHDMI', 'MISTER_SMALL_VBUF'}
@@ -445,6 +464,9 @@ check('8e no bit of any net is assigned twice (loan_io_*, PSRAM*_SIO_IN, ...)', 
 newmulti = sorted(n for n, v in L_on['assigns'].items() if v > 1 and v > L_base['assigns'].get(n, 0)
                   and not any(k[0] == n for k in L_on['bits']))
 check('8f no whole-net assigned in two places beyond the baseline', not newmulti, ' '.join(newmulti))
+new_undriven = [n for n in L_on['undriven'] if n not in L_base['undriven']]
+check('8j no new net is read without a driver (baseline lint noise: %d names)' % len(L_base['undriven']),
+      not new_undriven, ' '.join(new_undriven))
 
 def _loan(t):
     d = {}

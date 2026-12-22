@@ -13,6 +13,11 @@ permissions:
 env:
   QUARTUS_IMAGE: raetro/quartus:17.0
 
+defaults:
+  run:
+    # explicit bash gives -eo pipefail (the implicit shell has no pipefail)
+    shell: bash
+
 jobs:
   static:
     # V1: needs the full history (the checks read the baseline commit with git show)
@@ -54,6 +59,7 @@ jobs:
       - name: Report checks (Step 1 V2, strict)
         run: |
           ls -la output_files
+          test -s output_files/Minimig_ch96.map.rpt || { echo "no Analysis & Synthesis report"; exit 1; }
           grep -h "Top-level Entity Name" output_files/*.map.rpt || true
           ERR=$(cat output_files/Minimig_ch96.*.rpt | grep -E '^Error \(' | sort -u | head -40 || true)
           [ -z "$ERR" ] || { echo "$ERR"; exit 1; }
@@ -63,8 +69,12 @@ jobs:
       - name: SDC collections (report-only)
         continue-on-error: true
         run: |
+          rc=0
           docker run --rm -v "$GITHUB_WORKSPACE":/build -w /build "$QUARTUS_IMAGE" \
-            quartus_sta -t docs/ch96/verify/ci_sta_report.tcl | tee sta_report.txt | grep "CH96-STA" || true
+            quartus_sta -t docs/ch96/verify/ci_sta_report.tcl > sta_report.txt 2>&1 || rc=$?
+          grep "CH96-STA" sta_report.txt || true
+          # continue-on-error keeps the job green, but the step still shows a failure here
+          exit "$rc"
 
       - name: Timing summary (report-only until Step 11)
         if: always()
@@ -110,9 +120,12 @@ jobs:
               sh -c "quartus_sh -t sys/build_id.tcl Minimig Minimig && quartus_map Minimig"
           done
           for d in "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/../base"; do
-            awk '/; Analysis & Synthesis Resource Usage Summary/{f=1;next} f&&/^\+[-+]+\+$/{c++; if(c==3)exit} f{print}' \
+            # the heading row is anchored (a table of contents entry cannot start the window);
+            # the window ends at the third border after it: heading, header row, last data row
+            awk '/^; Analysis & Synthesis Resource Usage Summary +;/{f=1;next} f&&/^\+[-+]+\+$/{c++; if(c==3)exit} f{print}' \
               "$d"/output_files/Minimig.map.rpt > "$d"/map_summary.txt
             test "$(wc -l < "$d"/map_summary.txt)" -gt 5 || { echo "empty resource summary in $d"; exit 1; }
+            grep -Eq '^; [^;]+; +[0-9]' "$d"/map_summary.txt || { echo "no numeric usage row in $d"; exit 1; }
           done
           cat "$GITHUB_WORKSPACE/map_summary.txt"
           diff "$GITHUB_WORKSPACE/map_summary.txt" "$GITHUB_WORKSPACE/../base/map_summary.txt" \
