@@ -32,10 +32,13 @@ row stays. Each row names the commit the check ran on, and this file is committe
 | 2026-12-22 | 1 | V2 prerequisites (local, no Quartus) | `ci_check_map.py --selftest`; the new fixtures run through the previous parser; the anchored awk window on a synthetic map fragment; the workflow YAML parsed | `1c180bb` | PASS | 13 of 13 cases right; the previous parser was wrong on 3 (full-path names rejected, a table of contents entry plus a decoy table taken as the table, a second root accepted). The awk window gave 9 summary lines, both guards hold, and the unanchored pattern would have started at the decoy row. YAML: jobs `static`, `build`, `de10-baseline-map`, default shell `bash`. The real report layout is confirmed only by the first CI run |
 | 2026-12-22 | 1 | V3 independent [HW] | user report: RBF compiled with Quartus 17.1 from the last pushed commit and loaded on the board | `de985aa` | FAIL | Blue screen, no OSD. Cause not confirmed. In `main:` (`Main_MiSTer_ch96` at `fdfef05`), a core named `Minimig` makes the app copy `drivesounds.bin`, if the card has it, to DDR3 `0x27800000` and poll `0x27FF4000`; both wrap into Linux memory on this board. Whether the card has the file is not known |
 | 2026-12-23 | 1 | V1 static [SBX] | `check_ch96_project.py`, `check_roadmap.py`, `ci_check_map.py --selftest` on a fresh clone | `7048d89` | PASS | 51 checks, 134 checks and 13 selftest cases, 0 failed. The new checks 4i and 4j fail on the `Minimig.sv` of `de985aa` |
+| 2026-12-23 | 1 | V3 independent [HW] | user report and console log: `Minimig_20261223_ch96.rbf`, core name `Minimig_ch96` (Quartus 17.1) | `7048d89` code | FAIL | Blue screen; the OSD opens but shows no Minimig menu, so HPS link, core clock and HDMI work. The log shows the application (version 261123) treating it as a generic core, which follows from the temporary name. No crash in the log. LED states not reported |
+| 2026-12-23 | 1 | V1 static [SBX] | `check_ch96_project.py`, `check_roadmap.py`, `ci_check_map.py --selftest` on a fresh clone; `ddr_map_check.py` on the working tree | `55540b4` | PASS | 52, 134 and 13 cases, 0 failed. New checks 4i and 4k fail with the old core name or with a DE10 address left in the HPS patch |
+| 2026-12-23 | 1 | extra: HPS patch and address table [SBX] | `git apply --check` on `Main_MiSTer_ch96` at `fdfef05`; host `clang++ -fsyntax-only` of the three patched files with and without `CHAMELEON96`; preprocessed addresses; DE10 addresses of Appendix A.1 recomputed from the equations of `memory_router.v` and `ddram_ctrl.v` | `55540b4` | PASS | Not an ARM build: that needs the MiSTer toolchain. The patched application has not run on the board |
 
 ## Not run so far
 
-The only Quartus and board results are the user's report of 2026-12-22 (row above); no simulator and no CI workflow has run. Step 1 still needs V2 (the CI workflow, with Actions enabled on the fork) and V3 on the board with a build of `7048d89` or later. Steps 1 to 13 are OPEN:
+The only Quartus and board results are the user's reports of 2026-12-22 and 2026-12-23 (rows above); no simulator and no CI workflow has run. Step 1 still needs V2 (the CI workflow, with Actions enabled on the fork) and V3 on the board with a build of `55540b4` or later and the patched HPS application. Steps 1 to 13 are OPEN:
 no other check has been run, and most of them cannot run until the files they check exist (see the `(new)`
 markers in the roadmap).
 
@@ -44,5 +47,5 @@ markers in the roadmap).
 | Step | V1 | V2 | V3 | Status |
 |---|---|---|---|---|
 | 0 | PASS | PASS | PASS (findings answered; the last fixes not re-read by an agent) | DONE (V3 caveat) |
-| 1 | PASS (51 checks on `7048d89`) | not run (needs CI) | FAIL on `de985aa` (blue screen, no OSD); `7048d89` not tried; extra [REV] rounds 1 and 2 answered | OPEN |
+| 1 | PASS (52 checks on `55540b4`) | not run (needs CI) | FAIL on `de985aa` (no OSD) and on `7048d89` (no core menu); `55540b4` not tried; extra [REV] rounds 1 and 2 answered (neither covers `55540b4`) | OPEN |
 | 2 to 13 | not run | not run | not run | OPEN |
