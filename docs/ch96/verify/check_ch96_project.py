@@ -238,10 +238,23 @@ check('4g PSRAM ports of emu are all driven by Minimig.sv in ch96 mode',
 mm_code = re.sub(r'//[^\n]*', '', mm_on)
 name = re.search(r'localparam\s+CONF_STR\s*=\s*\{\s*"([^;"]*);', mm_code)
 name = name.group(1) if name else ''
-# The HPS app runs its Minimig support (DE10-Nano DDR3 addresses) for exactly this name,
-# compared without case; it keeps the name in a 32-byte buffer. ROADMAP Step 9 lifts this.
-check('4i ch96 core name is not "Minimig" while the HPS app keeps the DE10 DDR3 addresses',
-      0 < len(name) < 32 and name.lower() != 'minimig', repr(name))
+# The HPS app draws the Minimig menu and runs its Minimig support for exactly this name
+# (compared without case). That support needs the DDR3 addresses of the HPS patch (4k).
+check('4i ch96 core name is "Minimig", so the HPS app shows the Minimig menu',
+      name == 'Minimig', repr(name))
+
+hps = rd('docs/ch96/hps/0001-chameleon96-minimig-ddr3-addresses.patch')
+added = {k: int(v, 16) for k, v in re.findall(r'^\+#define\s+(\w+)\s+(0x[0-9A-Fa-f]+)', hps, re.M)}
+block = re.search(r'^CH96 = \[(.*?)^\]', rd('docs/ch96/verify/ddr_map_check.py'), re.M | re.S)
+ddr_map = block.group(1) if block else ''
+want = {}
+for macro, region in (('SHMEM_ADDR', 'Shared folder buffer'), ('DSND_ADDR', 'Drive sounds'),
+                      ('DDR3_FLAT_BASE', 'A2065 board RAM + mailbox')):
+    m = re.search(r'\("%s",\s+(0x[0-9A-Fa-f]+)' % re.escape(region), ddr_map)
+    want[macro] = int(m.group(1), 16) if m else None
+check('4k HPS patch moves the three Minimig DDR3 addresses to the ch96 map, below 512 MB',
+      added == want and all(v is not None and v < 0x20000000 for v in want.values()),
+      ' '.join('%s=%#x' % kv for kv in sorted(added.items())))
 
 
 def drivers(net):

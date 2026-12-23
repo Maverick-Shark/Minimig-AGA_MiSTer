@@ -19,15 +19,7 @@ assign HDMI_BOB_DEINT = 0;
 
 `include "build_id.v" 
 localparam CONF_STR = {
-`ifdef MISTER_CHAMELEON96
-	// Temporary core name. For a core called "Minimig" the HPS application copies
-	// games/Amiga/drivesounds.bin into DDR3 and polls the shared-folder buffer there,
-	// both at DE10-Nano addresses that wrap into Linux memory on this 512 MB board.
-	// docs/ch96/ROADMAP.md: Step 6 restores the name, Step 9 moves those addresses.
-	"Minimig_ch96;UART115200:230400,MIDI;",
-`else
 	"Minimig;UART115200:230400,MIDI;",
-`endif
 	"J,Red(Fire),Blue,Yellow,Green,RT,LT,Pause;",
 	"jn,A,B,X,Y,R,L,Start;",
 	"jp,B,A,X,Y,R,L,Start;",

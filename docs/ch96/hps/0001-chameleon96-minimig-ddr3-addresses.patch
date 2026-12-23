@@ -1,0 +1,50 @@
+diff --git a/support/minimig/minimig_a2065_ddr3.h b/support/minimig/minimig_a2065_ddr3.h
+index 7586d6e..daf2cf9 100644
+--- a/support/minimig/minimig_a2065_ddr3.h
++++ b/support/minimig/minimig_a2065_ddr3.h
+@@ -14,7 +14,11 @@
+  * Avalon address = ARM_byte_offset >> 3.
+  */
+ 
++#ifdef CHAMELEON96
++#define DDR3_FLAT_BASE          0x1A000000UL /* outside the ch96 scaler buffers */
++#else
+ #define DDR3_FLAT_BASE          0x1FF00000UL
++#endif
+ #define DDR3_FLAT_WINDOW_SIZE   0x10000UL
+ 
+ /* ── Boardram (shared 68k + ARM, 32 KB) ──────────────────────────── */
+diff --git a/support/minimig/minimig_config.cpp b/support/minimig/minimig_config.cpp
+index ff6132e..244b450 100644
+--- a/support/minimig/minimig_config.cpp
++++ b/support/minimig/minimig_config.cpp
+@@ -943,7 +943,11 @@ unsigned int minimig_get_extcfg()
+ 	return (minimig_config.ext_cfg2 << 16) | minimig_config.ext_cfg;
+ }
+ 
++#ifdef CHAMELEON96
++#define DSND_ADDR 0x19800000 // 512 MB board, see minimig_share.cpp
++#else
+ #define DSND_ADDR 0x27800000
++#endif
+ #define DSND_SLOT 0x40000
+ 
+ static int dsnd_ok = 0;
+diff --git a/support/minimig/minimig_share.cpp b/support/minimig/minimig_share.cpp
+index 8e098f7..c62c30f 100644
+--- a/support/minimig/minimig_share.cpp
++++ b/support/minimig/minimig_share.cpp
+@@ -19,7 +19,13 @@
+ #include "../../shmem.h"
+ #include "miminig_fs_messages.h"
+ 
++// Chameleon96 has 512 MB of DDR3, so the DE10-Nano address is out of range.
++// Must match the core: ch96 branch, docs/ch96/ROADMAP.md, Appendix A.
++#ifdef CHAMELEON96
++#define SHMEM_ADDR      0x19FF4000
++#else
+ #define SHMEM_ADDR      0x27FF4000
++#endif
+ #define SHMEM_SIZE      0x2000
+ static uint8_t *shmem = 0;
+ 
