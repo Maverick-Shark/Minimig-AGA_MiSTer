@@ -235,6 +235,30 @@ check('4g PSRAM ports of emu are all driven by Minimig.sv in ch96 mode',
           ['PSRAM_SCLK', 'PSRAM_CE_N', 'PSRAM_SIO_OUT', 'PSRAM_SIO_OE',
            'PSRAM2_SCLK', 'PSRAM2_CE_N', 'PSRAM2_SIO_OUT', 'PSRAM2_SIO_OE']))
 
+mm_code = re.sub(r'//[^\n]*', '', mm_on)
+name = re.search(r'localparam\s+CONF_STR\s*=\s*\{\s*"([^;"]*);', mm_code)
+name = name.group(1) if name else ''
+# The HPS app runs its Minimig support (DE10-Nano DDR3 addresses) for exactly this name,
+# compared without case; it keeps the name in a 32-byte buffer. ROADMAP Step 9 lifts this.
+check('4i ch96 core name is not "Minimig" while the HPS app keeps the DE10 DDR3 addresses',
+      0 < len(name) < 32 and name.lower() != 'minimig', repr(name))
+
+
+def drivers(net):
+    return [(i, ' '.join(v.split())) for i, v in
+            re.findall(r'assign\s+%s\b\s*(\[\d+\])?\s*=\s*([^;]+);' % net, mm_code)]
+
+
+lights = {'LED_USER': 'ch96_blink_sys[24]', 'LED_DISK': "{1'b1, ch96_blink_50[25]}",
+          'LED_POWER': "{1'b1, locked}"}
+bad_lights = [n for n, v in lights.items() if drivers(n) != [('', v)]]
+bad_lights += ['%s also on a port' % n for n in lights
+               if re.search(r'\.\w+\s*\(\s*%s\b' % n, mm_code)]
+bad_lights += [c for c, clk in (('ch96_blink_sys', 'clk_sys'), ('ch96_blink_50', 'CLK_50M'))
+               if not re.search(r'always\s*@\(posedge\s+%s\)\s*%s\s*<=' % (clk, c), mm_code)]
+check('4j bring-up LEDs: D5=clk_sys blink, D6=50 MHz blink, D7=core PLL lock, one driver each',
+      not bad_lights, ' '.join(bad_lights))
+
 rambase = re.findall(r"\.RAMBASE\(\s*(32'h[0-9A-Fa-f]+)\s*\)", top_on)
 check("4h ascal RAMBASE is 32'h1E800000 in ch96 mode (as template sys_top.v; DE10 keeps 32'h20000000 by 1a)",
       rambase == ["32'h1E800000"], str(rambase))
