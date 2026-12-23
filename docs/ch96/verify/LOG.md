@@ -30,10 +30,12 @@ row stays. Each row names the commit the check ran on, and this file is committe
 | 2026-12-22 | 1 | V1 static [SBX] | `check_ch96_project.py`, `check_roadmap.py`, `ci_check_map.py --selftest` | `1c180bb` | PASS | 49 checks, 134 checks and 13 selftest cases, 0 failed. The macro-off text of the five guarded files still equals the baseline after the `Minimig.sv` comment fix |
 | 2026-12-22 | 1 | checker mutation tests | three seeded defects, one at a time, on a scratch copy of the tree (code as in `1c180bb`) | `1c180bb` | PASS | A net that is read but never driven fails 8j alone (it passed before); removing the `HDMI_TX_INT` initialiser fails 8i and 8j; changing the ch96 `RAMBASE` fails 4h and the drift check; the unchanged control passes 49 of 49 |
 | 2026-12-22 | 1 | V2 prerequisites (local, no Quartus) | `ci_check_map.py --selftest`; the new fixtures run through the previous parser; the anchored awk window on a synthetic map fragment; the workflow YAML parsed | `1c180bb` | PASS | 13 of 13 cases right; the previous parser was wrong on 3 (full-path names rejected, a table of contents entry plus a decoy table taken as the table, a second root accepted). The awk window gave 9 summary lines, both guards hold, and the unanchored pattern would have started at the decoy row. YAML: jobs `static`, `build`, `de10-baseline-map`, default shell `bash`. The real report layout is confirmed only by the first CI run |
+| 2026-12-22 | 1 | V3 independent [HW] | user report: RBF compiled with Quartus 17.1 from the last pushed commit and loaded on the board | `de985aa` | FAIL | Blue screen, no OSD. Cause not confirmed. In `main:` (`Main_MiSTer_ch96` at `fdfef05`), a core named `Minimig` makes the app copy `drivesounds.bin`, if the card has it, to DDR3 `0x27800000` and poll `0x27FF4000`; both wrap into Linux memory on this board. Whether the card has the file is not known |
+| 2026-12-23 | 1 | V1 static [SBX] | `check_ch96_project.py`, `check_roadmap.py`, `ci_check_map.py --selftest` on a fresh clone | `7048d89` | PASS | 51 checks, 134 checks and 13 selftest cases, 0 failed. The new checks 4i and 4j fail on the `Minimig.sv` of `de985aa` |
 
 ## Not run so far
 
-Nothing in this log involved Quartus, a simulator, a CI workflow or the Chameleon96 board. Step 1 has V1 (re-run after two review rounds) and the two extra review rounds logged; its V2 needs the CI workflow to run (Actions must be enabled on the fork) and its V3 needs the board. Steps 1 to 13 are OPEN:
+The only Quartus and board results are the user's report of 2026-12-22 (row above); no simulator and no CI workflow has run. Step 1 still needs V2 (the CI workflow, with Actions enabled on the fork) and V3 on the board with a build of `7048d89` or later. Steps 1 to 13 are OPEN:
 no other check has been run, and most of them cannot run until the files they check exist (see the `(new)`
 markers in the roadmap).
 
@@ -42,5 +44,5 @@ markers in the roadmap).
 | Step | V1 | V2 | V3 | Status |
 |---|---|---|---|---|
 | 0 | PASS | PASS | PASS (findings answered; the last fixes not re-read by an agent) | DONE (V3 caveat) |
-| 1 | PASS (49 checks, re-run on `1c180bb`) | not run (needs CI) | not run (needs board); extra [REV] rounds 1 and 2 answered | OPEN |
+| 1 | PASS (51 checks on `7048d89`) | not run (needs CI) | FAIL on `de985aa` (blue screen, no OSD); `7048d89` not tried; extra [REV] rounds 1 and 2 answered | OPEN |
 | 2 to 13 | not run | not run | not run | OPEN |
