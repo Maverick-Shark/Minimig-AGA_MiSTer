@@ -35,17 +35,20 @@ row stays. Each row names the commit the check ran on, and this file is committe
 | 2026-12-23 | 1 | V3 independent [HW] | user report and console log: `Minimig_20261223_ch96.rbf`, core name `Minimig_ch96` (Quartus 17.1) | `7048d89` code | FAIL | Blue screen; the OSD opens but shows no Minimig menu, so HPS link, core clock and HDMI work. The log shows the application (version 261123) treating it as a generic core, which follows from the temporary name. No crash in the log. LED states not reported |
 | 2026-12-23 | 1 | V1 static [SBX] | `check_ch96_project.py`, `check_roadmap.py`, `ci_check_map.py --selftest` on a fresh clone; `ddr_map_check.py` on the working tree | `55540b4` | PASS | 52, 134 and 13 cases, 0 failed. New checks 4i and 4k fail with the old core name or with a DE10 address left in the HPS patch |
 | 2026-12-23 | 1 | extra: HPS patch and address table [SBX] | `git apply --check` on `Main_MiSTer_ch96` at `fdfef05`; host `clang++ -fsyntax-only` of the three patched files with and without `CHAMELEON96`; preprocessed addresses; DE10 addresses of Appendix A.1 recomputed from the equations of `memory_router.v` and `ddram_ctrl.v` | `55540b4` | PASS | Not an ARM build: that needs the MiSTer toolchain. The patched application has not run on the board |
+| 2026-12-23 | 1 | V2 dynamic [QRT] | GitHub Actions `ch96-build` run 51433101375, jobs `build` (Quartus 17.0.2), `de10-baseline-map` and `static`; logs read on 2026-12-24 | `01b9a93` | PASS | Build: 0 errors, 1168 warnings; `ci_check_map.py` M1-M4 PASS (top `sys_top`, `emu:emu` its direct child, RBF exists). Report only: the STA patterns match 330 `hps_io`, 3027 `minimig` and 7 `pll` registers and none of `ram1`/`ram2`, so less of the held-in-reset Amiga is trimmed than the Step 1 text expects; the log prints worst-case setup slack 2.095 ns and hold 0.245 ns. DE10 map summary identical to baseline `7251946` (2426415 block memory bits) |
+| 2026-12-24 | 1 | V3 independent [HW] | user report and console log: build of 2026-12-24 (core version 261224), patched application `/media/fat/MiSTer_Minimig` | `55540b4` code | PARTIAL | The OSD shows the Minimig menu, a Kickstart file was picked in it and uploaded, and `ps` still lists the application. Black screen, as expected: the Amiga is held in reset and has no memory. Disassembly of the user's binary finds the Chameleon96 addresses. LED states (D5, D6, D7) not reported; they close the check |
 
 ## Not run so far
 
-The only Quartus and board results are the user's reports of 2026-12-22 and 2026-12-23 (rows above); no simulator and no CI workflow has run. Step 1 still needs V2 (the CI workflow, with Actions enabled on the fork) and V3 on the board with a build of `55540b4` or later and the patched HPS application. Steps 1 to 13 are OPEN:
-no other check has been run, and most of them cannot run until the files they check exist (see the `(new)`
-markers in the roadmap).
+The board results are the user's reports of 2026-12-22 to 2026-12-24 (rows above). The CI workflow `ch96-build` runs on
+every push to `ch96`; no simulator has run. Step 1 still needs the LED states for V3. Steps 2 to 13 are OPEN: none of
+their checks has run, and most of them cannot run until the files they check exist (see the `(new)` markers in the
+roadmap).
 
 ## Step status
 
 | Step | V1 | V2 | V3 | Status |
 |---|---|---|---|---|
 | 0 | PASS | PASS | PASS (findings answered; the last fixes not re-read by an agent) | DONE (V3 caveat) |
-| 1 | PASS (52 checks on `55540b4`) | not run (needs CI) | FAIL on `de985aa` (no OSD) and on `7048d89` (no core menu); `55540b4` not tried; extra [REV] rounds 1 and 2 answered (neither covers `55540b4`) | OPEN |
+| 1 | PASS (52 checks on `55540b4`) | PASS (CI on `01b9a93`) | PARTIAL on `55540b4` code (Minimig menu shows; LEDs not reported); earlier FAIL on `de985aa` (no OSD) and on `7048d89` (no core menu); extra [REV] rounds 1 and 2 answered (neither covers `55540b4`) | OPEN |
 | 2 to 13 | not run | not run | not run | OPEN |
