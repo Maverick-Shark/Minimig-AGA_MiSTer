@@ -69,13 +69,19 @@ CPU takes it in the next half slot, when a wide Agnus fetch may already be arriv
 
 ## Project
 
-`Minimig_ch96.qpf/.qsf/.sdc`, `files_ch96.qip`. `template/` is the Template_MiSTer_ch96 submodule, at a
-commit of its `psram-burst` branch: push that branch before this repo.
+`Minimig_ch96.qpf/.qsf/.sdc`, `files_ch96.qip`. `template/` is the Template_MiSTer_ch96 submodule.
 Timing depends on the seed: clk_114 (the stock `cpu_cache_new`) needs +0.08 ns to hold in NTSC, where the PLL runs
 0.9 % faster. Seed 4 with 0.6 ns of extra fitter margin gives +0.082. Check it after any RTL change.
 Not done yet: the Action Replay's NMI vector (read from ROM through `ar_vsel`) and CD32/CDTV chip DMA.
 Tested on the board: 68000 and 68020, OCS and AGA (Nexus 7), PAL and NTSC, Kickstart 1.3/3.1/3.2, one hour of
-running. Not tested: 68030, hard disk, RTG.
+running. Not tested: hard disk, RTG.
+
+Known issues:
+- The 68030 is experimental: Nexus 7 stays on its first part (it plays on the 68020), and xSysInfo crashes at random
+  without fast RAM. Cause unknown; the 68030 emulation is the original core's.
+- 68020 Max and the 68030 are slow without fast RAM, slower than the A1200 setting. Turn on at least 2 MB.
+- 68030 fast RAM: the menu's 256M and 384M both give 128 MB.
+- Main_MiSTer_ch96 must be the version of Dec 26 2026 or later: older ones use DDR3 addresses beyond the board's 512 MB.
 
 ## Kickstart and cartridge (`rom_ch96.sv`)
 
