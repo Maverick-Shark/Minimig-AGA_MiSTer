@@ -69,10 +69,13 @@ CPU takes it in the next half slot, when a wide Agnus fetch may already be arriv
 
 ## Project
 
-`Minimig_ch96.qpf/.qsf/.sdc`, `files_ch96.qip`. `template/` is for now a plain copy of the uncommitted
-`psram-burst` branch of Template_MiSTer; it becomes the submodule once that branch is published.
-Not done yet: the Action Replay's NMI vector (read from ROM through `ar_vsel`), CD32/CDTV chip DMA, and
-Main's DDR3 addresses (below).
+`Minimig_ch96.qpf/.qsf/.sdc`, `files_ch96.qip`. `template/` is the Template_MiSTer_ch96 submodule, at a
+commit of its `psram-burst` branch: push that branch before this repo.
+Timing depends on the seed: clk_114 (the stock `cpu_cache_new`) needs +0.08 ns to hold in NTSC, where the PLL runs
+0.9 % faster. Seed 4 with 0.6 ns of extra fitter margin gives +0.082. Check it after any RTL change.
+Not done yet: the Action Replay's NMI vector (read from ROM through `ar_vsel`) and CD32/CDTV chip DMA.
+Tested on the board: 68000 and 68020, OCS and AGA (Nexus 7), PAL and NTSC, Kickstart 1.3/3.1/3.2, one hour of
+running. Not tested: 68030, hard disk, RTG.
 
 ## Kickstart and cartridge (`rom_ch96.sv`)
 
@@ -87,8 +90,7 @@ $19800000 shared: drive sounds $19800000-$19BFFFFF, A2065 mailbox $19F00000, fil
 is one 128 MB board. The RTG driver keeps using $27000000; `Minimig.sv` maps it.
 
 Main needs the same three addresses: `DSND_ADDR` (`minimig_config.cpp`), `SHMEM_ADDR` (`minimig_share.cpp`) and
-`DDR3_FLAT_BASE` (`minimig_a2065_ddr3.h`), under `CHAMELEON96` on the local branch `minimig-ch96` of Main_MiSTer
-(uncommitted). An older Main polls the file share beyond the board's 512 MB: do not use it with this core.
+`DDR3_FLAT_BASE` (`minimig_a2065_ddr3.h`), under `CHAMELEON96` on the local branch `minimig-ch96` of Main_MiSTer. An older Main polls the file share beyond the board's 512 MB: do not use it with this core.
 
 Test: `PLUS="+rom +upload" run_chipram.sh` (Avalon model with random latency; checks the upload and every ROM
 word). A Kickstart image as program: `$readmemh` at word $3C0000, `+rom +nodsk +where`.
