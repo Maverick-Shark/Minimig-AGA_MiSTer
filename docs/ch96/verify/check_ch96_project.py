@@ -144,10 +144,12 @@ check('1b DE10 project files are unchanged vs baseline', not changed, ' '.join(c
 
 # files touched outside the allowed set (new files are fine under ch96/, docs/, .github/, template)
 allowed_prefix = ('docs/ch96/', 'ch96/', '.github/workflows/ch96', 'template', '.gitmodules',
-                  'Minimig_ch96.')
+                  'Minimig_ch96.',
+                  # new Chameleon96 sources (Step 2)
+                  'rtl/ch96_', 'rtl/pll_ch96', 'rtl/sim/ch96_')
 touched = git('diff', '--name-only', BASE).stdout.split() + git('ls-files', '--others', '--exclude-standard').stdout.split()
 stray = [t for t in touched if t not in GUARDED and not t.startswith(allowed_prefix)]
-check('1c no file outside the Step 1 set is modified', not stray, ' '.join(stray))
+check('1c no file outside the Chameleon96 set is modified', not stray, ' '.join(stray))
 
 # ---------------------------------------------------------------- check 2
 qsf = rd('Minimig_ch96.qsf')
@@ -156,7 +158,9 @@ need = ['TOP_LEVEL_ENTITY sys_top', 'FAMILY "Cyclone V"', 'DEVICE 5CSEBA6U19I7',
         'VERILOG_MACRO "MISTER_CHAMELEON96=1"', 'VERILOG_MACRO "MISTER_FB=1"',
         'VERILOG_MACRO "MISTER_FB_PALETTE=1"', 'VERILOG_MACRO "MISTER_DISABLE_ALSA=1"',
         'SDC_FILE Minimig_ch96.sdc', 'source template/sys/pins_ch96.tcl', 'source ch96/hps_ch96.tcl',
-        'source files.qip', 'PARTITION_HIERARCHY root_partition']
+        'source files.qip', 'PARTITION_HIERARCHY root_partition',
+        'QIP_FILE rtl/pll_ch96.qip', 'SYSTEMVERILOG_FILE rtl/ch96_pll_ctrl.sv',
+        'SYSTEMVERILOG_FILE rtl/ch96_diag.sv', 'SYSTEMVERILOG_FILE template/sys/psram/diag/hex_overlay.sv']
 miss = [n for n in need if n not in qsf]
 check('2a Minimig_ch96.qsf has the planned entity/device/macros/sources', not miss, ', '.join(miss))
 order = [qsf.find('SDC_FILE Minimig_ch96.sdc'), qsf.find('source files.qip')]
@@ -554,7 +558,8 @@ if os.path.exists(os.path.join(ROOT, 'template/sys/ch96_top.sv')):
 else:
     check('8h/8i pad wiring and constants against the template', False, 'run: git submodule update --init')
 
-ci_files = ['docs/ch96/verify/ci_check_map.py', 'docs/ch96/verify/ci_sta_report.tcl']
+ci_files = ['docs/ch96/verify/ci_check_map.py', 'docs/ch96/verify/ci_sta_report.tcl',
+            'docs/ch96/verify/check_pll_plan.py', 'rtl/sim/ch96_pll/run.sh']
 check('7f every script the workflow calls exists',
       all(f in wf and os.path.exists(os.path.join(ROOT, f)) for f in ci_files),
       ' '.join(f for f in ci_files if f not in wf or not os.path.exists(os.path.join(ROOT, f))))
@@ -565,8 +570,8 @@ try:
     import yaml
     wfd = yaml.safe_load(wf)
     jobs = wfd.get('jobs', {})
-    check('7h workflow YAML parses; jobs static/build/de10-baseline-map; the jobs that read git history fetch it',
-          set(jobs) == {'static', 'build', 'de10-baseline-map'} and
+    check('7h workflow YAML parses; jobs static/sim/build/de10-baseline-map; the jobs that read git history fetch it',
+          set(jobs) == {'static', 'sim', 'build', 'de10-baseline-map'} and
           all(any(s.get('with', {}).get('fetch-depth') == 0 for s in jobs[j]['steps'])
               for j in ('static', 'de10-baseline-map')))
 except ImportError:

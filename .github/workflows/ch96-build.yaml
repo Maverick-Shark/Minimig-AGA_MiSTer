@@ -32,9 +32,28 @@ jobs:
           python3 -I docs/ch96/verify/check_ch96_project.py
           python3 -I docs/ch96/verify/check_roadmap.py --quiet
           python3 -I docs/ch96/verify/ci_check_map.py --selftest
+          python3 -I docs/ch96/verify/check_pll_plan.py
+
+  sim:
+    # Step 2 V2: Verilator testbench of the PLL control and the bring-up screen
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+      - name: Install Verilator
+        run: sudo apt-get update -q && sudo apt-get install -y -q verilator
+      - name: Simulate PAL/NTSC switching and phase steps
+        run: bash rtl/sim/ch96_pll/run.sh
 
   build:
+    # 5x is the released ratio; 6x and 7x are compiled for their clock reports (Step 2)
+    name: build (${{ matrix.ratio }}x)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ratio: [5, 6, 7]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -53,6 +72,9 @@ jobs:
         run: |
           # strip the multicorner option if present (17.0 rejects it); only in this working copy
           sed -i '/TIMING_ANALYZER_MULTICORNER_ANALYSIS/d' Minimig_ch96.qsf
+          if [ "${{ matrix.ratio }}" != 5 ]; then
+            echo 'set_global_assignment -name VERILOG_MACRO "CH96_SCLK_${{ matrix.ratio }}X=1"' >> Minimig_ch96.qsf
+          fi
           docker run --rm -v "$GITHUB_WORKSPACE":/build -w /build "$QUARTUS_IMAGE" \
             quartus_sh --flow compile Minimig_ch96
 
@@ -66,13 +88,22 @@ jobs:
           python3 -I docs/ch96/verify/ci_check_map.py output_files/Minimig_ch96.map.rpt \
             --rbf output_files/Minimig_ch96.rbf
 
+      - name: PLL placement and clocks (report-only)
+        if: always()
+        run: |
+          FIT=output_files/Minimig_ch96.fit.rpt STA=output_files/Minimig_ch96.sta.rpt
+          [ -f "$FIT" ] && sed -n '/^; PLL Usage Summary/,/^$/p' "$FIT" | cut -c1-150 || true
+          [ -f "$STA" ] && sed -n '/^; Clocks /,/^$/p' "$STA" | grep -E 'Clock Name|altera_pll_i' | cut -c1-200 || true
+          cat output_files/Minimig_ch96.*.rpt | grep -E '^(Critical )?Warning \(' \
+            | grep -Ei 'pll|ch96|332174|332049' | sort -u | head -40 || true
+
       - name: SDC collections (report-only)
         continue-on-error: true
         run: |
           rc=0
           docker run --rm -v "$GITHUB_WORKSPACE":/build -w /build "$QUARTUS_IMAGE" \
             quartus_sta -t docs/ch96/verify/ci_sta_report.tcl > sta_report.txt 2>&1 || rc=$?
-          grep "CH96-STA" sta_report.txt || true
+          grep -E "CH96-STA|Ignored filter|ignored" sta_report.txt | head -60 || true
           # continue-on-error keeps the job green, but the step still shows a failure here
           exit "$rc"
 
@@ -95,7 +126,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: ch96-build
+          name: ${{ matrix.ratio == 5 && 'ch96-build' || format('ch96-build-{0}x', matrix.ratio) }}
           path: |
             output_files/*.rbf
             output_files/*.rpt

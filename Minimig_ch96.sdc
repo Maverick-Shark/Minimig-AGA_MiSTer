@@ -64,3 +64,11 @@ set_false_path -from {ascal|o_hsize* ascal|o_vsize*}
 
 set_false_path -from {mcp23009|flg_*}
 set_false_path -to   {sysmem|fpga_interfaces|clocks_resets|f2h*}
+
+# Step 2 bring-up screen (rtl/ch96_diag.sv).
+# det samples a clk_ram waveform with the phase-stepped clk_cap on purpose:
+# there is no fixed relation to check.
+set_false_path -to {emu|ch96_diag|det}
+# The text logic only advances on ce_pix, every 8th clk_114 cycle.
+set_multicycle_path -from {emu|ch96_diag|hex_overlay|* emu|ch96_diag|hbl_i emu|ch96_diag|vbl_i emu|ch96_diag|border} -to {emu|ch96_diag|rgb_q*} -setup 4
+set_multicycle_path -from {emu|ch96_diag|hex_overlay|* emu|ch96_diag|hbl_i emu|ch96_diag|vbl_i emu|ch96_diag|border} -to {emu|ch96_diag|rgb_q*} -hold 3

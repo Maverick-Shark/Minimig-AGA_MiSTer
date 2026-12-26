@@ -60,6 +60,7 @@ wire        forced_scandoubler;
 wire        io_strobe;
 wire        io_wait;
 `ifdef MISTER_CHAMELEON96
+`include "rtl/ch96_pll_plan.vh"
 // Step 1 only: the Amiga is held in reset and nothing consumes the HPS memory
 // writes. userio raises IO_WAIT on a memory write and releases it on the
 // falling edge of host_ack, i.e. after a host bus cycle of the reset core,
@@ -172,6 +173,25 @@ wire clk_114;
 wire clk_sys;
 wire locked;
 
+`ifdef MISTER_CHAMELEON96
+// Step 2: PSRAM clocks added. clk_ram = R x clk_sys drives the PSRAM engines,
+// clk_cap (same frequency, phase stepped) captures the read data.
+wire clk_ram;
+wire clk_cap;
+
+pll_ch96 pll
+(
+	.refclk(CLK_50M),
+	.rst(1'b0),
+	.outclk_0(clk_114),
+	.outclk_1(clk_sys),
+	.outclk_2(clk_ram),
+	.outclk_3(clk_cap),
+	.reconfig_to_pll(reconfig_to_pll),
+	.reconfig_from_pll(reconfig_from_pll),
+	.locked(locked)
+);
+`else
 pll pll
 (
 	.refclk(CLK_50M),
@@ -181,13 +201,20 @@ pll pll
 	.reconfig_from_pll(reconfig_from_pll),
 	.locked(locked)
 );
+`endif
 
 wire [63:0] reconfig_to_pll;
 wire [63:0] reconfig_from_pll;
 wire        cfg_waitrequest;
+`ifdef MISTER_CHAMELEON96
+wire        cfg_write;
+wire  [5:0] cfg_address;
+wire [31:0] cfg_data;
+`else
 reg         cfg_write;
 reg   [5:0] cfg_address;
 reg  [31:0] cfg_data;
+`endif
 
 pll_cfg pll_cfg
 (
@@ -203,6 +230,7 @@ pll_cfg pll_cfg
 	.reconfig_from_pll(reconfig_from_pll)
 );
 
+`ifndef MISTER_CHAMELEON96
 always @(posedge CLK_50M) begin
 	reg ntscd = 0, ntscd2 = 0;
 	reg [2:0] state = 0;
@@ -238,6 +266,7 @@ always @(posedge CLK_50M) begin
 		endcase
 	end
 end
+`endif
 
 `ifdef MISTER_CHAMELEON96
 // Chameleon96 bring-up, Step 1 (framework only): the Amiga is held in reset.
@@ -1233,11 +1262,76 @@ assign ce_pix = ce_out;
 wire [2:0] fx;
 wire       scandoubler = (fx || forced_scandoubler) & ~lace;
 wire [7:0] R,G,B;
+`ifdef MISTER_CHAMELEON96
+
+// PAL/NTSC switching and phase steps (rtl/ch96_pll_ctrl.sv)
+wire        ch96_dps_req, ch96_dps_up, ch96_dps_done, ch96_dps_err;
+wire        ch96_ntsc_mode;
+wire [15:0] ch96_switches, ch96_lock_losses;
+
+ch96_pll_ctrl ch96_pll_ctrl
+(
+	.clk(CLK_50M),
+	.ntsc(ntsc),
+	.locked(locked),
+	.req_tgl(ch96_dps_req),
+	.req_up(ch96_dps_up),
+	.done_tgl(ch96_dps_done),
+	.err(ch96_dps_err),
+	.cfg_waitrequest(cfg_waitrequest),
+	.cfg_write(cfg_write),
+	.cfg_address(cfg_address),
+	.cfg_data(cfg_data),
+	.ntsc_mode(ch96_ntsc_mode),
+	.switches(ch96_switches),
+	.lock_losses(ch96_lock_losses)
+);
+
+// bring-up screen shown while the Amiga is held in reset (rtl/ch96_diag.sv)
+wire       ch96_ce_pix, ch96_hs, ch96_vs, ch96_hbl, ch96_vbl;
+wire [7:0] ch96_r, ch96_g, ch96_b;
+
+ch96_diag #(.R(`CH96_R), .STEPS(8 * `CH96_CRAM)) ch96_diag
+(
+	.clk_50m(CLK_50M),
+	.clk_114(clk_114),
+	.clk_sys(clk_sys),
+	.clk_ram(clk_ram),
+	.clk_cap(clk_cap),
+	.ntsc_mode(ch96_ntsc_mode),
+	.switches(ch96_switches),
+	.lock_losses(ch96_lock_losses),
+	.dps_err(ch96_dps_err),
+	.dps_req_tgl(ch96_dps_req),
+	.dps_req_up(ch96_dps_up),
+	.dps_done_tgl(ch96_dps_done),
+	.ce_pix(ch96_ce_pix),
+	.r(ch96_r),
+	.g(ch96_g),
+	.b(ch96_b),
+	.hs(ch96_hs),
+	.vs(ch96_vs),
+	.hbl(ch96_hbl),
+	.vbl(ch96_vbl)
+);
+`endif
 
 video_mixer #(.LINE_LENGTH(2000), .HALF_DEPTH(0), .GAMMA(1)) video_mixer
 (
 	.*,
 	.hq2x(fx==1),
+`ifdef MISTER_CHAMELEON96
+	.ce_pix(ch96_hold ? ch96_ce_pix : ce_out),
+	.freeze_sync(),
+
+	.R(ch96_hold ? ch96_r : r),
+	.G(ch96_hold ? ch96_g : g),
+	.B(ch96_hold ? ch96_b : b),
+	.HSync(ch96_hold ? ch96_hs : ~hs),
+	.VSync(ch96_hold ? ch96_vs : ~vs),
+	.HBlank(ch96_hold ? ch96_hbl : ~hde),
+	.VBlank(ch96_hold ? ch96_vbl : ~vde),
+`else
 	.ce_pix(ce_out),
 	.freeze_sync(),
 
@@ -1248,6 +1342,7 @@ video_mixer #(.LINE_LENGTH(2000), .HALF_DEPTH(0), .GAMMA(1)) video_mixer
 	.VSync(~vs),
 	.HBlank(~hde),
 	.VBlank(~vde),
+`endif
 
 	.VGA_R(R),
 	.VGA_G(G),
