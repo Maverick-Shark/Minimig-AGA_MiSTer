@@ -63,6 +63,16 @@ module agnus
 	input         lwr,             // bus low write
 	input  [15:0] data_in,         // data bus in
 	output [15:0] data_out,        // data bus out
+	// ch96 look-ahead: the DMA access of the next slot (cck=1), already known during the
+	// half slot before it (cck=0), register writes in flight included. pk_len: words
+	// needed, 0 = 1, 1 = 2, 2 = 4. See rtl/ch96/README.md.
+	output        pk_dbr,          // Agnus takes the bus
+	output        pk_mem,          // and needs memory (not a refresh slot)
+	output        pk_we,
+	output        pk_disk,
+	output [20:1] pk_address,
+	output  [1:0] pk_len,
+	output [15:0] pk_data,
 	input   [8:1] address_in,      // 256 words (512 bytes) adress input,
 	output reg [20:1] address_out, // chip address output,
 	output  [8:1] reg_address_out, // 256 words (512 bytes) register address out,
@@ -230,6 +240,35 @@ begin
 end
 
 //--------------------------------------------------------------------------------------
+// look-ahead (ch96): same priorities as above, on next-state values
+
+wire  [8:1] pk_hpos;
+wire        pk_vbl, pk_vblend;
+wire        pk_dsk, pk_aud, pk_bpl, pk_spr_r, pk_cop_r, pk_blt_r, pk_blt_we;
+wire [20:1] pk_a_dsk, pk_a_aud, pk_a_bpl, pk_a_spr, pk_a_blt;
+wire  [1:0] pk_f_bpl, pk_f_spr;
+wire        pk_wdma = reg_address[8:1]==DMACON[8:1];
+wire  [9:4] pk_dcon = !pk_wdma ? dmacon[9:4] : data_in[15] ? (dmacon[9:4] | data_in[9:4]) : (dmacon[9:4] & ~data_in[9:4]);
+wire        pk_ref  = pk_hpos==8'h04 || pk_hpos==8'h06 || pk_hpos==8'h08 || pk_hpos==8'h0A;
+wire        pk_spr  = pk_spr_r & pk_dcon[5] & pk_dcon[9];
+wire        pk_cop  = pk_cop_r & pk_dcon[7] & pk_dcon[9];
+wire        pk_bmax = (bls && !bltpri) && bls_cnt >= BLS_CNT_MAX - 1;   // bls_cnt after the step at the end of cck=0
+wire        pk_blt  = pk_blt_r & pk_dcon[6] & pk_dcon[9] & (!pk_bmax || aga && blit_flush);
+
+wire        pk_hi   = pk_dsk | pk_ref | pk_aud;               // one-word channels above the bitplanes
+wire  [1:0] pk_fm   = pk_hi ? 2'b00 : pk_bpl ? pk_f_bpl : pk_spr ? pk_f_spr : 2'b00;
+
+assign pk_dbr     = pk_hi | pk_bpl | pk_spr | pk_cop | pk_blt;
+assign pk_disk    = pk_dsk;
+assign pk_mem     = pk_dbr & ~(pk_ref & ~pk_dsk);
+assign pk_we      = pk_dsk ? ~disk_dmas : ~(pk_ref | pk_aud | pk_bpl | pk_spr | pk_cop) & pk_blt_we;
+assign pk_address = pk_dsk ? pk_a_dsk : pk_ref ? 20'd0 : pk_aud ? pk_a_aud : pk_bpl ? pk_a_bpl :
+                    pk_spr ? pk_a_spr : pk_cop ? address_cop : pk_a_blt;
+// the stock burst wraps inside 4 words: a 2-word fetch from an odd word pair needs all 4
+assign pk_len     = pk_fm==2'b00 ? 2'd0 : pk_fm==2'b11 ? 2'd2 : pk_address[1] ? 2'd2 : 2'd1;
+// disk DMA writes: the word comes from Paula, on the same bus as in the real slot
+
+//--------------------------------------------------------------------------------------
 
 reg [12:0] dmacon;
 reg [15:0] dmaconr;      //dma control read register
@@ -296,6 +335,9 @@ agnus_diskdma dsk1
 	.reg_address_in(reg_address),
 	.reg_address_out(reg_address_dsk),
 	.data_in(data_in),
+	.pk_hpos(pk_hpos),
+	.pk_dma(pk_dsk),
+	.pk_address(pk_a_dsk),
 	.address_out(address_dsk)
 );
 
@@ -317,6 +359,9 @@ agnus_audiodma aud1
 	.reg_address_in(reg_address),
 	.reg_address_out(reg_address_aud),
 	.data_in(data_in),
+	.pk_hpos(pk_hpos),
+	.pk_dma(pk_aud),
+	.pk_address(pk_a_aud),
 	.address_out(address_aud)
 );
 
@@ -361,6 +406,9 @@ agnus_bitplanedma bpd1
 	.hpos(hpos),
 	.hde(hde),
 	.dma(dma_bpl),
+	.pk_dma(pk_bpl),
+	.pk_address(pk_a_bpl),
+	.pk_fmode(pk_f_bpl),
 	.reg_address_in(reg_address),
 	.reg_address_out(reg_address_bpl),
 	.data_in(data_in),
@@ -390,6 +438,12 @@ agnus_spritedma spr1
 	.reg_address_in(reg_address),
 	.reg_address_out(reg_address_spr),
 	.data_in(data_in),
+	.pk_hpos(pk_hpos),
+	.pk_vbl(pk_vbl),
+	.pk_vblend(pk_vblend),
+	.pk_dma(pk_spr_r),
+	.pk_address(pk_a_spr),
+	.pk_fmode(pk_f_spr),
 	.address_out(address_spr)
 );
 
@@ -416,7 +470,8 @@ agnus_copper cp1
 	.data_in(data_in),
 	.reg_address_in(reg_address),
 	.reg_address_out(reg_address_cop),
-	.address_out(address_cop)
+	.address_out(address_cop),
+	.pk_req(pk_cop_r)
 );
 
 //--------------------------------------------------------------------------------------
@@ -460,7 +515,11 @@ agnus_blitter bl1
 	.data_out(data_blt),
 	.reg_address_in(reg_address),
 	.address_out(address_blt),
-	.reg_address_out(reg_address_blt)
+	.reg_address_out(reg_address_blt),
+	.pk_req(pk_blt_r),
+	.pk_we(pk_blt_we),
+	.pk_address(pk_a_blt),
+	.pk_data(pk_data)
 );
 
 assign blit_nasty = bltpri & blten & blit_active;
@@ -487,6 +546,9 @@ agnus_beamcounter  bc1
 	.reg_address_in(reg_address),
 	.data_in(data_in),
 	.data_out(data_bmc),
+	.pk_hpos(pk_hpos),
+	.pk_vbl(pk_vbl),
+	.pk_vblend(pk_vblend),
 	.hpos(hpos),
 	.vpos(vpos),
 	._hsync(_hsync),

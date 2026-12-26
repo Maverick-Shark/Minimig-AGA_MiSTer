@@ -521,7 +521,13 @@ always @ (posedge sysclk) begin
 		ram_we  <= 0;
 		ram_rd  <= 0;
 	end
-	if(~(ram_rd | ram_we) | ~ram_busy) ram_addr <= {3'b001, ra_next};
+	if(~(ram_rd | ram_we) | ~ram_busy) 
+`ifdef MISTER_CHAMELEON96
+		// byte $10000000-$17FFFFFF Zorro III (27 = 1), $18000000 Zorro II, $18800000 Kickstart, $19000000 RTG, $19800000 shared
+		ram_addr <= {4'b0001, ~ra_next[27], ra_next[27] ? ra_next[26:25] : 2'b00, ra_next[27] ? ra_next[24:23] : (ra_next[24:23] & {2{ra_next[26]}}), ra_next[22:3]};
+`else
+		ram_addr <= {3'b001, ra_next};
+`endif
 
 	if(~reset_n) begin
 		state         <= 0;

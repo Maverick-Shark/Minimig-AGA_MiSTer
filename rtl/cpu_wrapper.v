@@ -45,6 +45,8 @@ module cpu_wrapper
 	output reg        chip_as,
 	output reg        chip_uds,
 	output reg        chip_lds,
+	output            chip_pk_uds,   // ch96 look-ahead: byte lanes of the access, valid from chip_as on
+	output            chip_pk_lds,
 	output reg        chip_rw,
 	input             chip_dtack,
 	input       [2:0] chip_ipl,
@@ -316,6 +318,9 @@ wire  [2:0] fc_o;
 wire        wr_o;
 wire        as_o;
 wire        uds_o;
+wire        pk_uds_o, pk_lds_o;
+assign chip_pk_uds = |cpucfg[1:0] ? c_uds : pk_uds_o;   // the TG68K side drives them together with AS
+assign chip_pk_lds = |cpucfg[1:0] ? c_lds : pk_lds_o;
 wire        lds_o;
 wire        reset_out_o;
 
@@ -334,6 +339,8 @@ fx68k cpu_inst_o
 	.ASn(as_o),
 	.LDSn(lds_o),
 	.UDSn(uds_o),
+	.pkUDSn(pk_uds_o),
+	.pkLDSn(pk_lds_o),
 	.DTACKn(ramsel ? ~ramready : chip_dtack),
 
 	.FC0(fc_o[0]),
@@ -367,7 +374,11 @@ always @(posedge clk) begin
 		ic_ena <= 0;
 	end
 	else if (~cpu_req) begin	// No mem access, so safe to switch chipram access mode
+`ifdef MISTER_CHAMELEON96
+		turbochip_d <= 0;       // chip RAM only through the chip bus
+`else
 		turbochip_d <= cachecfg[0] & cpucfg[1] & ~ec020;
+`endif
 		turbokick_d <= cachecfg[1] & cpucfg[1];
 		ic_ena <= cachecfg[0] & ec020;
 	end
@@ -809,7 +820,13 @@ always @(posedge clk) begin
 	old_uds <= chip_uds;
 
 	if (~reset | ~reset_out) begin
-		ac_memcard  <= (cpucfg[1] & ~ec020) ? fastramcfg : fastramcfg[2] ? 3'd3 : {1'b0, fastramcfg[1:0]};
+`ifdef MISTER_CHAMELEON96
+		// Zorro III: one 128 MB board is all that fits in the DDR3 window
+		ac_memcard  <= (cpucfg[1] & ~ec020) ? (fastramcfg[2] ? 3'b110 : fastramcfg) :
+`else
+		ac_memcard  <= (cpucfg[1] & ~ec020) ? fastramcfg :
+`endif
+		               fastramcfg[2] ? 3'd3 : {1'b0, fastramcfg[1:0]};
 		ac_toccata  <= cdtv_mode ? 1'b0 : 1'b1;
 		ac_a2065    <= 1;
 		ac_cdtv     <= cdtv_mode;

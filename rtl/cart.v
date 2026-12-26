@@ -65,6 +65,8 @@ module cart
 	output [15:0] cart_data_out,
 	output [15:0] cart_data_mask,    // ANDed onto the memory's read data
 	output reg    int7 = 1'b0,
+	input         pk_rd,
+	output        sel_cart_pk,
 	output        sel_cart,
 	output        ovr,
 	output        ar_vsel,           // the NMI vector fetch reads the Action Replay ROM's vector ...
@@ -86,6 +88,10 @@ module cart
 // key, 1 PRA read, 2 PRB write, 3 reset).  The custom registers as they were
 // at the freeze are at $ACF000-$ACF1FF (a snapshot, read and written as
 // RAM).  Other ROM writes are ignored.
+
+// ch96: the same decode for memory, whatever the bus phase (pk_rd: read cycle)
+assign sel_cart_pk = ar_en ? ((cpu_address_in[23:19]==5'b1010_1) && (cpuhlt || (ar_vis && (cpu_address_in[18:9]!=10'b10_0111_1000) && (pk_rd || cpu_address_in[18])))) :
+                             ((cpu_address_in[23:19]==5'b1010_0) && (stealth | cpuhlt));
 
 wire ar_area = ~dbr && (cpu_address_in[23:19]==5'b1010_1);                    // $A80000-$AFFFFF
 wire ar_snap = ar_area && ar_vis && (cpu_address_in[18:9]==10'b10_0111_1000);  // $ACF000-$ACF1FF

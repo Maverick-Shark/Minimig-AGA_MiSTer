@@ -6,7 +6,11 @@
 
 module emu
 (
+`ifdef MISTER_CHAMELEON96
+	`include "template/sys/emu_ports.vh"
+`else
 	`include "sys/emu_ports.vh"
+`endif
 );
 
 assign ADC_BUS  = 'Z;
@@ -160,6 +164,21 @@ wire clk_114;
 wire clk_sys;
 wire locked;
 
+`ifdef MISTER_CHAMELEON96
+
+// rtl/ch96: clk_114 and clk_sys as below, plus the PSRAM clocks, 5 x clk_sys
+wire clk_ram, clk_cap;
+wire dps_req_tgl, dps_req_up, dps_done_tgl, dps_err, cal_busy;
+wire chipram_ready;
+clocks_ch96 clocks_ch96
+(
+	.clk_50(CLK_50M), .ntsc(ntsc),
+	.clk_ram(clk_ram), .clk_cap(clk_cap), .clk_114(clk_114), .clk_28(clk_sys), .locked(locked),
+	.cal_busy(cal_busy), .dps_req_tgl(dps_req_tgl), .dps_req_up(dps_req_up), .dps_done_tgl(dps_done_tgl), .dps_err(dps_err)
+);
+
+`else
+
 pll pll
 (
 	.refclk(CLK_50M),
@@ -227,7 +246,15 @@ always @(posedge CLK_50M) begin
 	end
 end
 
+`endif
+
+`ifdef MISTER_CHAMELEON96
+reg [1:0] chipram_rdy = 0;     // no reset release before the PSRAMs are calibrated
+always @(posedge clk_sys or negedge locked) if(!locked) chipram_rdy <= 0; else chipram_rdy <= {chipram_rdy[0], chipram_ready};
+wire reset = ~locked | ~chipram_rdy[1] | buttons[1] | RESET;
+`else
 wire reset = ~locked | buttons[1] | RESET;
+`endif
 
 reg reset_d;
 always @(posedge clk_sys, posedge reset) begin
@@ -309,6 +336,7 @@ wire        chip_dtack;
 wire        chip_as;
 wire        chip_uds;
 wire        chip_lds;
+wire        chip_pk_uds, chip_pk_lds;
 wire        chip_rw;
 wire [15:0] chip_dout;
 wire [15:0] chip_din;
@@ -367,6 +395,8 @@ cpu_wrapper cpu_wrapper
 	.chip_as      (chip_as         ),
 	.chip_uds     (chip_uds        ),
 	.chip_lds     (chip_lds        ),
+	.chip_pk_uds  (chip_pk_uds     ),
+	.chip_pk_lds  (chip_pk_lds     ),
 	.chip_rw      (chip_rw         ),
 	.chip_dtack   (chip_dtack      ),
 	.chip_ipl     (chip_ipl        ),
@@ -457,6 +487,57 @@ wire [15:0] dma_ddr_rd;
 wire [15:0] ram_dout1;
 wire        ram_ready1;
 
+`ifdef MISTER_CHAMELEON96
+
+wire        pk_dma, pk_dma_we, pk_dma_dsk, pk_cpu, pk_cpu_rd, pk_cpu_long, slot_dma_we;
+wire [22:1] pk_dma_addr;
+wire  [1:0] pk_dma_len, pk_cpu_be;
+wire [15:0] pk_dma_data, chipram_q;
+
+// Kickstart and Zorro RAM are in DDR3 (ram2): nothing uses the CPU port of sdram_ctrl
+assign ram_dout1  = 16'd0;
+assign ram_ready1 = 1'b0;
+
+chipram_top_ch96 chipram
+(
+	.clk_ram(clk_ram), .clk_cap(clk_cap), .locked(locked), .ready(chipram_ready), .cal_busy(cal_busy),
+	.cck(cck),
+	.pk_dma(pk_dma), .pk_dma_we(pk_dma_we), .pk_dma_dsk(pk_dma_dsk), .pk_dma_addr(pk_dma_addr), .pk_dma_len(pk_dma_len), .pk_dma_data(pk_dma_data),
+	.pk_cpu(pk_cpu), .pk_cpu_rd(pk_cpu_rd), .pk_cpu_be(pk_cpu_be), .pk_cpu_long(pk_cpu_long),
+	.slot_dma_we(slot_dma_we), .ram_address(ram_address[22:1]), .ram_data(ram_data), .ram_data2(chip_din2),
+	.rdata(chipram_q), .rdata2(chip_rd2), .rdata48(chip48),
+	.dps_req_tgl(dps_req_tgl), .dps_req_up(dps_req_up), .dps_done_tgl(dps_done_tgl), .dps_err(dps_err),
+	.ce1_n(PSRAM_CE_N),  .sio1_out(PSRAM_SIO_OUT),  .sio1_oe(PSRAM_SIO_OE),  .sio1_in(PSRAM_SIO_IN),
+	.ce2_n(PSRAM2_CE_N), .sio2_out(PSRAM2_SIO_OUT), .sio2_oe(PSRAM2_SIO_OE), .sio2_in(PSRAM2_SIO_IN)
+);
+assign PSRAM_SCLK  = clk_ram;
+assign PSRAM2_SCLK = clk_ram;
+
+wire        rom_as, rom_sel, rom_rd, rom_wr_ok, rom_nrdy;
+wire  [1:0] rom_be;
+wire [22:1] rom_addr;
+wire [15:0] rom_wdata, rom_q;
+wire [28:0] romm_address;
+wire  [7:0] romm_burstcount, romm_byteenable;
+wire        romm_read, romm_write, romm_waitrequest, romm_readdatavalid;
+wire [63:0] romm_writedata, romm_readdata;
+
+rom_ch96 rom
+(
+	.clk_28(clk_sys), .rst(reset_d),
+	.as(rom_as), .sel(rom_sel), .rd(rom_rd), .wr_ok(rom_wr_ok), .be(rom_be), .addr(rom_addr), .wdata(rom_wdata), .nrdy(rom_nrdy), .q(rom_q),
+	.clk_114(clk_114),
+	.m_address(romm_address), .m_burstcount(romm_burstcount), .m_read(romm_read), .m_write(romm_write), .m_writedata(romm_writedata), .m_byteenable(romm_byteenable),
+	.m_waitrequest(romm_waitrequest), .m_readdata(romm_readdata), .m_readdatavalid(romm_readdatavalid)
+);
+
+wire   ram_is_psram = ~|ram_address[22:21] | (ram_address[22:21] == 2'b10 & ~&ram_address[20:19]);
+assign ramdata_in   = ram_is_psram ? chipram_q : rom_q;
+
+assign {SDRAM_DQ, SDRAM_A, SDRAM_BA, SDRAM_CLK, SDRAM_CKE, SDRAM_DQML, SDRAM_DQMH, SDRAM_nWE, SDRAM_nCAS, SDRAM_nRAS, SDRAM_nCS} = 'Z;
+
+`else
+
 sdram_ctrl ram1
 (
 	.sysclk       (clk_114         ),
@@ -499,6 +580,8 @@ sdram_ctrl ram1
 	.chipWR2      (arb_chip_wr2    ),
 	.chipRD2      (chip_rd2        )
 );
+
+`endif
 
 chipdma_arb chipdma_arb
 (
@@ -636,6 +719,30 @@ wire        mem2_readdatavalid, mem2_waitrequest;
 wire [28:0] dsnd_addr;
 wire        dsnd_rd, dsnd_busy, dsnd_ready;
 
+wire [28:0] low2_address;
+wire [7:0]  low2_burstcount, low2_byteenable;
+wire        low2_read, low2_write;
+wire [63:0] low2_writedata, low2_readdata;
+wire        low2_readdatavalid, low2_waitrequest;
+
+`ifdef MISTER_CHAMELEON96
+// Kickstart goes before the network card and the drive sounds
+a2065_ddram_arbiter rom_arb
+(
+	.clk(clk_114), .rst(reset_d),
+	.m0_address(romm_address), .m0_burstcount(romm_burstcount), .m0_read(romm_read), .m0_readdata(romm_readdata), .m0_readdatavalid(romm_readdatavalid),
+	.m0_writedata(romm_writedata), .m0_byteenable(romm_byteenable), .m0_write(romm_write), .m0_waitrequest(romm_waitrequest),
+	.m1_address(low2_address), .m1_burstcount(low2_burstcount), .m1_read(low2_read), .m1_readdata(low2_readdata), .m1_readdatavalid(low2_readdatavalid),
+	.m1_writedata(low2_writedata), .m1_byteenable(low2_byteenable), .m1_write(low2_write), .m1_waitrequest(low2_waitrequest),
+	.s_address(mem2_address), .s_burstcount(mem2_burstcount), .s_read(mem2_read), .s_readdata(mem2_readdata), .s_readdatavalid(mem2_readdatavalid),
+	.s_writedata(mem2_writedata), .s_byteenable(mem2_byteenable), .s_write(mem2_write), .s_waitrequest(mem2_waitrequest)
+);
+`else
+assign mem2_address = low2_address, mem2_burstcount = low2_burstcount, mem2_read = low2_read, mem2_write = low2_write;
+assign mem2_writedata = low2_writedata, mem2_byteenable = low2_byteenable;
+assign low2_readdata = mem2_readdata, low2_readdatavalid = mem2_readdatavalid, low2_waitrequest = mem2_waitrequest;
+`endif
+
 a2065_ddram_arbiter dsnd_arb
 (
 	.clk             (clk_114),
@@ -661,15 +768,15 @@ a2065_ddram_arbiter dsnd_arb
 	.m1_write        (1'b0),
 	.m1_waitrequest  (dsnd_busy),
 
-	.s_address       (mem2_address),
-	.s_burstcount    (mem2_burstcount),
-	.s_read          (mem2_read),
-	.s_readdata      (mem2_readdata),
-	.s_readdatavalid (mem2_readdatavalid),
-	.s_writedata     (mem2_writedata),
-	.s_byteenable    (mem2_byteenable),
-	.s_write         (mem2_write),
-	.s_waitrequest   (mem2_waitrequest)
+	.s_address       (low2_address),
+	.s_burstcount    (low2_burstcount),
+	.s_read          (low2_read),
+	.s_readdata      (low2_readdata),
+	.s_readdatavalid (low2_readdatavalid),
+	.s_writedata     (low2_writedata),
+	.s_byteenable    (low2_byteenable),
+	.s_write         (low2_write),
+	.s_waitrequest   (low2_waitrequest)
 );
 
 wire [15:0] fastchip_dout;
@@ -697,6 +804,14 @@ always @(posedge clk_sys) begin
 	if (old_rst & cpu_rst & cpu_nrst_out) akiko_rst_cnt <= akiko_rst_cnt + 1'd1;
 end
 
+wire [31:0] rtg_base;
+`ifdef MISTER_CHAMELEON96
+// the Amiga RTG driver works with the DE10 address of the card's memory, $27000000: here $19000000
+assign FB_BASE = (rtg_base[31:23] == 9'b0010_0111_0) ? {9'b0001_1001_0, rtg_base[22:0]} : rtg_base;
+`else
+assign FB_BASE = rtg_base;
+`endif
+
 fastchip fastchip
 (
 	.clk          (clk_114           ),
@@ -722,7 +837,7 @@ fastchip fastchip
 	.rtg_hsize    (FB_WIDTH          ),
 	.rtg_vsize    (FB_HEIGHT         ),
 	.rtg_format   (FB_FORMAT         ),
-	.rtg_base     (FB_BASE           ),
+	.rtg_base     (rtg_base          ),
 	.rtg_stride   (FB_STRIDE         ),
 	.rtg_pal_clk  (FB_PAL_CLK        ),
 	.rtg_pal_dw   (FB_PAL_DOUT       ),
@@ -845,6 +960,13 @@ minimig minimig
 	._cpu_lds     (chip_lds         ), // M68K lower data strobe
 	.cpu_r_w      (chip_rw          ), // M68K read / write
 	.cpu_long     (chip_long        ),
+	._cpu_pk_uds  (chip_pk_uds      ),
+	._cpu_pk_lds  (chip_pk_lds      ),
+`ifdef MISTER_CHAMELEON96
+	.pk_dma(pk_dma), .pk_dma_we(pk_dma_we), .pk_dma_dsk(pk_dma_dsk), .pk_dma_addr(pk_dma_addr), .pk_dma_len(pk_dma_len), .pk_dma_data(pk_dma_data),
+	.pk_cpu(pk_cpu), .pk_cpu_rd(pk_cpu_rd), .pk_cpu_be(pk_cpu_be), .pk_cpu_long(pk_cpu_long), .slot_dma_we(slot_dma_we),
+	.rom_as(rom_as), .rom_sel(rom_sel), .rom_rd(rom_rd), .rom_wr_ok(rom_wr_ok), .rom_be(rom_be), .rom_addr(rom_addr), .rom_wdata(rom_wdata), .rom_nrdy(rom_nrdy),
+`endif
 	.chip32_en    (chip32_en        ),
 	.ram_long     (ram_long         ),
 	._cpu_dtack   (chip_dtack       ), // M68K data acknowledge
@@ -1369,7 +1491,11 @@ wire aud_1200  = status[49];
 wire paula_pwm = status[50];
 
 wire [15:0] dsnd_l, dsnd_r;
+`ifdef MISTER_CHAMELEON96
+drive_sounds #(10'h066) drive_sounds   // $19800000, see rtl/ch96/README.md
+`else
 drive_sounds drive_sounds
+`endif
 (
 	.clk(clk_114),
 	.rst(reset_d),
