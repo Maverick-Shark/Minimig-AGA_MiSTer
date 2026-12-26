@@ -107,6 +107,18 @@ set_false_path -from [get_registers {*|chipram_ch96:bridge|rdata*}] -to $bridge_
 set_multicycle_path -setup -start 2 -from [get_registers {*|chipram_ch96:bridge|rdata*}] -to $clk_28
 set_multicycle_path -hold  -start 1 -from [get_registers {*|chipram_ch96:bridge|rdata*}] -to $clk_28
 
+# Two paths that need no timing. Not for the fitter: SEED 6 was placed without these rules, and they change the placement.
+if {![string equal "quartus_fit" $::TimeQuestInfo(nameofexecutable)]} {
+	# The calibration's busy flag gates qvalid, so it reaches the enables of rdata*. It only changes while the
+	# core is held in reset (chipram_ready low), when nobody uses rdata*.
+	set_false_path -from [get_registers {*|psram_cal3:cal|busy}] -to [get_registers {*|chipram_ch96:bridge|rdata*}]
+
+	# Kickstart lines (rom_ch96): b0/b1 (clk_114) are written together with `got`, and taken one clk_28 or more
+	# after `got` was sampled. They change again only in the next request, many clocks later.
+	set_multicycle_path -setup -start 2 -from [get_registers {*|rom_ch96:rom|b0[*] *|rom_ch96:rom|b1[*]}] -to [get_registers {*|rom_ch96:rom|f_d[*]}]
+	set_multicycle_path -hold  -start 2 -from [get_registers {*|rom_ch96:rom|b0[*] *|rom_ch96:rom|b1[*]}] -to [get_registers {*|rom_ch96:rom|f_d[*]}]
+}
+
 # ---- stock Minimig.sdc, for the clocks and blocks that remain
 set_multicycle_path -from {*|emu|cpu_wrapper|cpu_inst*} -to {*|emu|ram2|*} -setup 2
 set_multicycle_path -from {*|emu|cpu_wrapper|cpu_inst*} -to {*|emu|ram2|*} -hold 1

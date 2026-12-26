@@ -115,6 +115,11 @@ assign dcache_sw_en = 1'b1;
 wire        ec020      = (cpucfg[1:0] == 2'b11) & cpucfg[2];
 wire        ec030      = (cpucfg[1:0] == 2'b10) & cpucfg[2];
 wire        z3cpu      = cpucfg[1] & ~ec020;
+`ifdef MISTER_CHAMELEON96
+wire        ic_cpu     = cpucfg[1];     // no turbo chip RAM: 68020 Max and 68030 use the instruction cache too
+`else
+wire        ic_cpu     = ec020;
+`endif
 wire [31:0] cpu_addr_m = ec020 ? {8'd0, cpu_addr_p[23:0]} : cpu_addr_p;
 
 wire   ramsel_i     = cpu_req & ~sel_nmi_vector & (sel_zram | sel_chipram | sel_kickram | sel_dd | sel_rtg);
@@ -380,7 +385,7 @@ always @(posedge clk) begin
 		turbochip_d <= cachecfg[0] & cpucfg[1] & ~ec020;
 `endif
 		turbokick_d <= cachecfg[1] & cpucfg[1];
-		ic_ena <= cachecfg[0] & ec020;
+		ic_ena <= cachecfg[0] & ic_cpu;
 	end
 end
 
@@ -472,7 +477,7 @@ reg [15:0] r32_lo;
 reg [15:0] chip_dout2_p;
 always @(posedge clk) chip_dout2_p <= chip_dout2;
 
-wire        ifch = ic_ena & ~|cpustate_p & ~|cpu_addr_m[23:21];
+wire        ifch = ic_ena & ~|cpustate_p & ~|cpu_addr_m[31:21];
 reg  [16:0] ic_tag[64];
 reg  [31:0] ic_dat[64];
 reg  [63:0] ic_val;
@@ -514,8 +519,8 @@ always @(posedge clk) begin
 	ic_vq <= ic_val[cpu_addr_m[7:2]];
 	ic_qa <= cpu_addr_m[23:2];
 	ic_qv <= ~clkena_p_throttled & ~ic_we & ~ic_clr & ~ic_clre;
-	nf_v  <= ec020 & clkena_p_throttled & ~|cpustate_p & |cpu_addr_m[23:21];
-	nf_a  <= cpu_addr_m[23:2];
+	nf_v  <= ic_cpu & clkena_p_throttled & ~|cpustate_p & |cpu_addr_m[31:21];
+	nf_a  <= {cpu_addr_m[23] | (|cpu_addr_m[31:24]), cpu_addr_m[22:2]};   // never the tag of a chip RAM word
 	nf_s  <= fc_p[2];
 	if (~reset) ic_val <= 0;
 	else begin

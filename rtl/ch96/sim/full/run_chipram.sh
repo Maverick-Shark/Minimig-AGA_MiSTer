@@ -1,6 +1,6 @@
 #!/bin/bash
 # chipram_ch96 on psram_pair and two chip models in the full Minimig, checked word by word
-# (environment: CASES="cpu:program ...", DEFS=+define+PAD=ns pad delay, TAG and BRIDGE for variants, PLUS="+rom +upload" for Kickstart in
+# (environment: CACR=9 starts the program with the instruction cache on; CASES="cpu:program ...", DEFS=+define+PAD=ns pad delay, TAG and BRIDGE for variants, PLUS="+rom +upload" for Kickstart in
 #  DDR3: the CPU then waits at times, so the runs differ from the stock memory by design)
 # against the stock memory timing, and each run repeated on the stock memory to compare hashes.
 #   run_chipram.sh [colour clocks] [PSRAM folder]    OUT=<dir from run_full.sh> reuses its files
@@ -13,7 +13,7 @@ verilator --binary --timing -O3 -j 12 --output-split 20000 -Wno-fatal -Wno-lint 
   -I. -Itg68k -I"$H" --top-module tb_chipram -Mdir "$O/objc${TAG}" -o vchip "$H/tb_chipram.v" ${BRIDGE:-ch96/chipram_ch96.sv} ch96/rom_ch96.sv "$PS/psram.sv" "$PS/psram_pair.sv" "$PS/psram_cal3.sv" "$PS/psram_dps.sv" "$PS/sim/aps6404l_model.sv" \
   $F "$C/beam.v" "$C/copper_s.v" "$C/fifo_s.v" "$C/floppy_s.v" "$C/userio_s.v" "$H/stubs.v" "$O/tg68.v" > "$O/buildc${TAG}.log" 2>&1 || { grep -m9 '%Error' "$O/buildc${TAG}.log"; exit 1; }
 cd "$O"
-[ -n "$TAG" ] || for s in 1 2 3 4; do python3 -I "$H/gen_prog.py" $s $((s>2)) p$s.hex & done; wait
+[ -n "$TAG" ] || for s in 1 2 3 4; do python3 -I "$H/gen_prog.py" $s $((s>2)) p$s.hex $CACR & done; wait
 [ -n "$BUILDONLY" ] && exit 0
 one() { objc${TAG}/vchip +prog=p$2.hex +ccks=$N +cpu=$1 +aga=$3 $PLUS $4 2>&1 | grep -v '^- \|MODEL: tHD'; }
 export -f one; export N TAG PLUS

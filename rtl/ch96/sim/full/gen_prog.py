@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Random 68000 program + chipset setup as a 4M-word memory image for the full Minimig bench.
-usage: gen_prog.py seed aga(0/1) out.hex     ($readmemh with @addresses, word address = ram_address[22:1])"""
+usage: gen_prog.py seed aga(0/1) out.hex [cacr]     ($readmemh with @addresses, word address = ram_address[22:1])"""
 import random, sys
 seed, aga, out = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
 R = random.Random(seed); M = {}
@@ -38,6 +38,7 @@ boot = [0x46FC, 0x2700, 0x13FC, 3, 0x00BF, 0xE201, 0x13FC, 2, 0x00BF, 0xE001] + 
 boot += reg(0x9A, 0x7FFF) + reg(0x96, 0x7FFF) + reg(0x80, 0) + reg(0x82, 0x8000) + reg(0x8E, 0x1C81) + reg(0x90, 0x2CC1)
 boot += reg(0x92, 0x38) + reg(0x94, 0xD0) + reg(0x88, 0)
 for i in range(4): boot += reg(0xA0 + 16 * i, 7) + reg(0xA2 + 16 * i, 0x1000 * i) + reg(0xA4 + 16 * i, 40) + reg(0xA6 + 16 * i, 124 + i) + reg(0xA8 + 16 * i, 40)
+if len(sys.argv) > 4: boot += [0x203C] + l(int(sys.argv[4], 0)) + [0x4E7B, 0x0002]      # move.l #cacr,d0; movec d0,cacr
 boot += reg(0x20, 7) + reg(0x22, 0x8000) + reg(0x96, 0x83FF) + reg(0x88, 0) + [0x4EF9] + l(0x010000)
 put(KICK, l(0x03F000) + l(0xF80100)); put(KICK + 0x100, boot); put(KICK + 0x1000, sub(24))
 main = ptrs()

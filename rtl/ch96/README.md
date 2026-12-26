@@ -70,8 +70,10 @@ CPU takes it in the next half slot, when a wide Agnus fetch may already be arriv
 ## Project
 
 `Minimig_ch96.qpf/.qsf/.sdc`, `files_ch96.qip`. `template/` is the Template_MiSTer_ch96 submodule.
-Timing depends on the seed: clk_114 (the stock `cpu_cache_new`) needs +0.08 ns to hold in NTSC, where the PLL runs
-0.9 % faster. Seed 4 with 0.6 ns of extra fitter margin gives +0.082. Check it after any RTL change.
+Timing depends on the seed. The tight path is the hit logic of the stock `cpu_cache_new` (clk_114); on ch96 it is two LUT
+levels deep and leaves out address bit 28, which only tells Zorro II RAM from chip RAM (not cached there). Seed 6 has
++0.048 ns in the worst PAL condition (clk_ram). NTSC runs 0.9 % faster and needs 0.065 there. Check both, setup and hold, after
+any RTL change.
 Not done yet: the Action Replay's NMI vector (read from ROM through `ar_vsel`) and CD32/CDTV chip DMA.
 Tested on the board: 68000 and 68020, OCS and AGA (Nexus 7), PAL and NTSC, Kickstart 1.3/3.1/3.2, one hour of
 running. Not tested: hard disk, RTG.
@@ -79,7 +81,8 @@ running. Not tested: hard disk, RTG.
 Known issues:
 - The 68030 is experimental: Nexus 7 stays on its first part (it plays on the 68020), and xSysInfo crashes at random
   without fast RAM. Cause unknown; the 68030 emulation is the original core's.
-- 68020 Max and the 68030 are slow without fast RAM, slower than the A1200 setting. Turn on at least 2 MB.
+- 68020 Max and the 68030 are much faster with fast RAM (2 MB or more). Without it, code in chip RAM only has the 256-byte
+  instruction cache of the A1200 setting (`ic_cpu` in `cpu_wrapper.v`), as there is no turbo chip RAM here.
 - 68030 fast RAM: the menu's 256M and 384M both give 128 MB.
 - Main_MiSTer_ch96 must be the version of Dec 26 2026 or later: older ones use DDR3 addresses beyond the board's 512 MB.
 
