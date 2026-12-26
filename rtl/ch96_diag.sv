@@ -115,7 +115,7 @@ always @(posedge clk_50m) begin
 			st <= SAMPLE;
 		end
 		SAMPLE: begin
-			ones <= ones + det_s[2];
+			ones <= ones + 8'(det_s[2]);
 			if (t >= 63) begin
 				map[6'd63 - idx[5:0]] <= (ones >= 8'd32);
 				st <= REQ;

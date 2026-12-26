@@ -101,6 +101,8 @@ used = ['M_PAL_HI', 'M_PAL_LO', 'M_PAL_ODD', 'K_PAL_STR', 'VCO_STR', 'FRAM_STR',
         'C114_ODD', 'CSYS_HALF', 'CRAM_HALF', 'CAP_PRST', 'CAP_PHMUX', 'CAP_STR']
 miss = [n for n in used if '`CH96_' + n not in v]
 check('2 pll_ch96_0002.v takes its settings from the plan header', not miss, ' '.join(miss))
+check('2b N counter bypassed and pll_vco_div 1, so f = 50 MHz x (M + K/2^32) / C',
+      '.n_cnt_bypass_en("true")' in v and '.pll_vco_div(1)' in v and '.m_cnt_bypass_en("false")' in v)
 check('3 the PLL is reconfigurable (needed for PAL/NTSC and phase steps)',
       '.pll_subtype("Reconfigurable")' in v)
 

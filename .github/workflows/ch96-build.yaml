@@ -92,7 +92,7 @@ jobs:
         if: always()
         run: |
           FIT=output_files/Minimig_ch96.fit.rpt STA=output_files/Minimig_ch96.sta.rpt
-          [ -f "$FIT" ] && sed -n '/^; PLL Usage Summary/,/^$/p' "$FIT" | cut -c1-150 || true
+          [ -f "$FIT" ] && sed -n '/^; PLL Usage Summary/,/^$/p' "$FIT" | grep -E 'PLL|Output|Counter|Phase|altera_pll_i' | cut -c1-260 || true
           [ -f "$STA" ] && sed -n '/^; Clocks /,/^$/p' "$STA" | grep -E 'Clock Name|altera_pll_i' | cut -c1-200 || true
           cat output_files/Minimig_ch96.*.rpt | grep -E '^(Critical )?Warning \(' \
             | grep -Ei 'pll|ch96|332174|332049' | sort -u | head -40 || true
@@ -103,7 +103,8 @@ jobs:
           rc=0
           docker run --rm -v "$GITHUB_WORKSPACE":/build -w /build "$QUARTUS_IMAGE" \
             quartus_sta -t docs/ch96/verify/ci_sta_report.tcl > sta_report.txt 2>&1 || rc=$?
-          grep -E "CH96-STA|Ignored filter|ignored" sta_report.txt | head -60 || true
+          grep -E "CH96-STA" sta_report.txt || true
+          grep -E "Ignored filter" sta_report.txt | grep -E "ch96|Minimig_ch96" || true
           # continue-on-error keeps the job green, but the step still shows a failure here
           exit "$rc"
 
