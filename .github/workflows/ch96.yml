@@ -1,13 +1,13 @@
 name: ch96
 
-# The port lives on the branch ch96. GitHub runs "schedule" and shows
-# "Run workflow" only for workflows on the repository's default branch.
+# GitHub runs "schedule" and shows "Run workflow" only for workflows on the
+# repository's default branch, which has to be master.
 on:
   schedule:
     - cron: '11 4 * * *'          # every night (UTC)
   workflow_dispatch:              # Actions > ch96 > Run workflow
   push:
-    branches: [ch96]
+    branches: [master]
     paths-ignore: ['releases/**', '**.md', 'docs/**']
 
 permissions:
@@ -19,6 +19,6 @@ jobs:
     with:
       revision: Minimig_ch96      # .qsf to compile
       core: Minimig               # -> releases/Minimig_YYYYMMDD_ch96.rbf
-      branch: ch96
+      branch: master
       # No nightly merge of MiSTer-devel: the port changes Agnus, the CPU wrapper and the
       # memory path, and a merge has to be tested on the board first.
