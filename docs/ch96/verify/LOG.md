@@ -37,13 +37,17 @@ row stays. Each row names the commit the check ran on, and this file is committe
 | 2026-12-23 | 1 | extra: HPS patch and address table [SBX] | `git apply --check` on `Main_MiSTer_ch96` at `fdfef05`; host `clang++ -fsyntax-only` of the three patched files with and without `CHAMELEON96`; preprocessed addresses; DE10 addresses of Appendix A.1 recomputed from the equations of `memory_router.v` and `ddram_ctrl.v` | `55540b4` | PASS | Not an ARM build: that needs the MiSTer toolchain. The patched application has not run on the board |
 | 2026-12-23 | 1 | V2 dynamic [QRT] | GitHub Actions `ch96-build` run 51433101375, jobs `build` (Quartus 17.0.2), `de10-baseline-map` and `static`; logs read on 2026-12-24 | `01b9a93` | PASS | Build: 0 errors, 1168 warnings; `ci_check_map.py` M1-M4 PASS (top `sys_top`, `emu:emu` its direct child, RBF exists). Report only: the STA patterns match 330 `hps_io`, 3027 `minimig` and 7 `pll` registers and none of `ram1`/`ram2`, so less of the held-in-reset Amiga is trimmed than the Step 1 text expects; the log prints worst-case setup slack 2.095 ns and hold 0.245 ns. DE10 map summary identical to baseline `7251946` (2426415 block memory bits) |
 | 2026-12-24 | 1 | V3 independent [HW] | user report and console log: build of 2026-12-24 (core version 261224), patched application `/media/fat/MiSTer_Minimig` | `55540b4` code | PARTIAL | The OSD shows the Minimig menu, a Kickstart file was picked in it and uploaded, and `ps` still lists the application. Black screen, as expected: the Amiga is held in reset and has no memory. Disassembly of the user's binary finds the Chameleon96 addresses. LED states (D5, D6, D7) not reported; they close the check |
+| 2026-12-25 | 8 | precondition [HW] | user pasted `cat /proc/iomem` from the board | - | PASS | System RAM is `00000000-0fffffff` only (kernel code and data below `0x0125_0000`): Linux does not use `0x10000000-0x1FFFFFFF` |
+| 2026-12-26 | 2 | V1 static [SBX] | `check_pll_plan.py`, `check_ch96_project.py`, `check_roadmap.py`; `check_pll_plan.py` again in CI job `static` | `32f53ff` | PASS | 41, 52 and 134 checks, 0 failed. For R = 5, 6, 7: clk_sys within 1 ppm of 28.375160 / 28.636364 MHz and of the DE10 PLL, clk_114 = 4x, clk_ram = R x, VCO 1135.0 / 1021.5 / 794.5 MHz, counter and capture-phase settings consistent with `psram_budget.py` |
+| 2026-12-26 | 2 | V2 dynamic [QRT] | GitHub Actions `ch96-build` run 51906171594, jobs `build` 5x, 6x, 7x (Quartus 17.0.2) and `de10-baseline-map` | `32f53ff` | PASS | Each ratio: 0 errors, 1064 warnings, timing met (worst setup 1.574 / 1.289 / 1.285 ns, worst hold 0.247 / 0.250 / 0.250 ns). Fitter: fractional PLL with M = 22 / 20 / 15, counters clk_114, clk_sys, clk_ram, clk_cap = 10, 40, 8, 8 / 9, 36, 6, 6 / 7, 28, 4, 4, clk_cap phase 56.25 / 52.5 / 56.25 deg. Clock uncertainty TimeQuest reports for the worst setup path into each clock, the same for the three VCOs: clk_114 0.33 ns, clk_sys 0.26 ns, clk_ram and clk_cap 0.19 ns. No ignored filter for the new constraints. DE10 map equal to the baseline |
+| 2026-12-26 | 2 | V2 dynamic [SIM] | same run, job `sim`: `rtl/sim/ch96_pll/run.sh` (Verilator 5.020) | `32f53ff` | PASS | 20 PAL/NTSC switches gave 20 switch and 20 lock-loss counts, each with the MODE, M, K, START writes of the new mode; 324 phase sweeps, each one run of about half ones and back at its start phase; meters within 1 of the expected counts; raster 908 x 312 (PAL) and 910 x 262 (NTSC), 720 x 288 / 240 active; screen text readable in the ASCII dump |
 
 ## Not run so far
 
-The board results are the user's reports of 2026-12-22 to 2026-12-24 (rows above). The CI workflow `ch96-build` runs on
-every push to `ch96`; no simulator has run. Step 1 still needs the LED states for V3. Steps 2 to 13 are OPEN: none of
-their checks has run, and most of them cannot run until the files they check exist (see the `(new)` markers in the
-roadmap).
+The board results are the user's reports of 2026-12-22 to 2026-12-25 (rows above). The CI workflow `ch96-build` runs on
+every push to `ch96`; the only simulation so far is the Step 2 testbench (job `sim`). Step 1 still needs the LED states
+for V3, and Step 2 its board check. Steps 3 to 13 are OPEN: none of their checks has run, and most of them cannot run
+until the files they check exist (see the `(new)` markers in the roadmap).
 
 ## Step status
 
@@ -51,4 +55,5 @@ roadmap).
 |---|---|---|---|---|
 | 0 | PASS | PASS | PASS (findings answered; the last fixes not re-read by an agent) | DONE (V3 caveat) |
 | 1 | PASS (52 checks on `55540b4`) | PASS (CI on `01b9a93`) | PARTIAL on `55540b4` code (Minimig menu shows; LEDs not reported); earlier FAIL on `de985aa` (no OSD) and on `7048d89` (no core menu); extra [REV] rounds 1 and 2 answered (neither covers `55540b4`) | OPEN |
-| 2 to 13 | not run | not run | not run | OPEN |
+| 2 | PASS (41 checks on `32f53ff`) | PASS (CI and simulation on `32f53ff`) | not run | OPEN: needs the board check |
+| 3 to 13 | not run | not run | not run | OPEN |
