@@ -21,24 +21,44 @@ module tb_chipram;
 	cpu_wrapper cpu(.reset(crst),.reset_out(nrsto),.clk(clk28),.ph1(ph1),.ph2(ph2),.chip_addr(ca),.chip_dout(cdo),.chip_din(cdi),.chip_as(cas),.chip_uds(cuds),.chip_lds(clds),.chip_pk_uds(pku),.chip_pk_lds(pkl),.chip_rw(crw),
 		.chip_dtack(dtack),.chip_ipl(ipl),.chip32_en(c32),.chip_long(clong),.chip_din2(cdi2),.chip_dout2(rd2_m),.fastchip_dout(16'd0),.fastchip_selack(1'b0),.fastchip_ready(1'b0),
 		.cpucfg(cpucfg),.ntsc(ntsc),.cachecfg(cachecfg),.fastramcfg(memcfg[6:4]),.bootrom(bootrom),.cdtv_mode(1'b0),.cdtv_din(16'd0),.cdtv_selack(1'b0),.ar_on(1'b0),
-		.ramdout(rpd),.ramdout2(rpd),.ramready(rprdy),.ramsel(rpsel),.ramaddr(rpa),.ramdin(rpw),.ramuds(rpu),.ramlds(rpl),.cpustate(cst),.ramdout_hi(16'd0),.ramready_l(1'b0),.nmi_addr(nmi));
+		.ramdout(rpd),.ramdout2(rpd),.ramready(rprdy),.ramsel(rpsel),.ramaddr(rpa),.ramdin(rpw),.ramuds(rpu),.ramlds(rpl),.cpustate(cst),
+`ifdef ADF_TEST
+        .ramdout_hi(rd_hi),.ramready_l(ready_l),.ramshared(shared),.ramlong1(long1),
+        .fastchip_lw(lw),.ramdin_lo(wr_lo),.cacr(cacr),.dcache_sw_en(den),.z2ram_ena(z2),
+`else
+        .ramdout_hi(16'd0),.ramready_l(1'b0),
+`endif
+        .nmi_addr(nmi));
 	reg [15:0] mem[0:4194303];
-	// fast port (turbo Kickstart / chip fetches, zorro RAM): a fixed latency memory, handshake as in Minimig.sv
-	wire rpsel,rpu,rpl; wire [28:1] rpa; wire [15:0] rpw; wire [1:0] cst; reg [15:0] rpd=0; reg rpcs=0,cyc=0; reg [3:0] rpc=0; wire rprdy=rpc>=6;
+	// Fast port handshake as in Minimig.sv. Use fixed latency outside ADF_TEST.
+	wire rpsel,rpu,rpl; wire [28:1] rpa; wire [15:0] rpw; wire [1:0] cst; reg rpcs=0,cyc=0;
+`ifndef ADF_TEST
+    wire io_disk=0;
+    reg [15:0] rpd=0; reg [3:0] rpc=0; wire rprdy=rpc>=6;
 	always @(posedge clk114) begin cyc<=~crst?1'b0:!div[1:0]; rpcs<=~(rprdy&cyc&cpucfg[1])&rpsel; rpc<=!rpcs?4'd0:rprdy?rpc:rpc+1;
 		if(rpcs && rpc==5) begin rpd<=mem[rpa[22:1]]; if(cst==3) begin if(!rpu) mem[rpa[22:1]][15:8]<=rpw[15:8]; if(!rpl) mem[rpa[22:1]][7:0]<=rpw[7:0]; end end end
-	// ---- Kickstart in DDR3: rom_ch96 on an Avalon model, latency 15..46 clk_114, sometimes 150
+`endif
+	// ---- Kickstart on DDR3L. ADF_TEST shares this port with the CPU.
 	reg rom=0; wire ras,rsel,rrd,rwo,rnr; wire [1:0] rbe; wire [22:1] raa; wire [15:0] rwd,rq;
-	wire [28:0] ma; wire [7:0] mbc,mbe; wire mr,mw; wire [63:0] mwd; reg mwt=0,mv=0; reg [63:0] md=0;
+	wire [28:0] ma; wire [7:0] mbc,mbe; wire mr,mw; wire [63:0] mwd;
+`ifdef ADF_TEST
+    wire mwt,mv; wire [63:0] md;
+`else
+    reg mwt=0,mv=0; reg [63:0] md=0;
+`endif
 	rom_ch96 romc(.clk_28(clk28),.rst(rst_ext),.as(ras),.sel(rsel),.rd(rrd),.wr_ok(rwo),.be(rbe),.addr(raa),.wdata(rwd),.nrdy(rnr),.q(rq),.clk_114(clk114),
 		.m_address(ma),.m_burstcount(mbc),.m_read(mr),.m_write(mw),.m_writedata(mwd),.m_byteenable(mbe),.m_waitrequest(mwt),.m_readdata(md),.m_readdatavalid(mv));
-	reg [15:0] ddr[0:4194303]; integer lat=0, bl=0, bb, nmiss=0; reg [22:3] la3;      // 8 MB window, one word per entry
+`ifdef ADF_TEST
+`include "adf.vh"
+`else
+    reg [15:0] ddr[0:4194303]; integer lat=0, bl=0, bb, nmiss=0; reg [22:3] la3;      // 8 MB window, one word per entry
 	always @(posedge clk114) begin mwt<=($urandom%4)==0; mv<=0;
 		if(mr&&!mwt) begin if(bl!=0) $display("DDR model: read while busy"); la3<=ma[19:0]; bl<=mbc; nmiss<=nmiss+1; lat<=15+$urandom%32+(($urandom%32)==0?100:0); if(ma[28:20]!=9'b0001_1_00_01) $display("DDR model: address %h",ma); end
 		else if(bl!=0) begin if(lat!=0) lat<=lat-1; else begin mv<=1; md<={ddr[{la3,2'd3}],ddr[{la3,2'd2}],ddr[{la3,2'd1}],ddr[{la3,2'd0}]}; la3<=la3+1; bl<=bl-1; end end
 		if(mw&&!mwt) for(bb=0;bb<4;bb=bb+1) begin if(mbe[2*bb+1]) ddr[{ma[19:0],bb[1:0]}][15:8]<=mwd[16*bb+8 +: 8]; if(mbe[2*bb]) ddr[{ma[19:0],bb[1:0]}][7:0]<=mwd[16*bb +: 8]; end
 	end
-	// ---- the bridge under test
+`endif
+    // ---- the bridge under test
 	wire brd,bwe,bry,bqv; wire [1:0] bln,bbe,bqi; wire [22:0] bad_; wire [31:0] bdi; wire [15:0] bq; wire cb,cd,cf; reg pinit=1;
 	chipram_ch96 bridge(.clk(clk),.rst(cb),.cck(cck),.pk_dma(kd),.pk_dma_we(kdw),.pk_dma_dsk(kdd),.pk_dma_addr(kda),.pk_dma_len(kdl),.pk_dma_data(kdt),
 		.pk_cpu(kc),.pk_cpu_rd(kcr),.pk_cpu_be(kcb),.pk_cpu_long(kcl),.slot_dma_we(sdw),.ram_address(ra[22:1]),.ram_data(rd16),.ram_data2(cdi2),
@@ -59,7 +79,7 @@ module tb_chipram;
 		.ram_data(rd16),.ramdata_in(rdi_m),.ram_address(ra),._ram_bhe(bhe),._ram_ble(ble),._ram_we(we),._ram_oe(oe),.chip48(c48_m),
 		.rst_ext(rst_ext),.clk(clk28),.clk7_en(clk7_en),.clk7n_en(clk7n_en),.c1(c1),.c3(c3),.cck(cck),.eclk(eclk),.rxd(1'b1),.cts(1'b0),.dsr(1'b0),.cd(1'b0),.ri(1'b1),
 		._joy1(16'hffff),._joy2(16'hffff),._joy3(16'hffff),._joy4(16'hffff),.joya1(16'd0),.joya2(16'd0),.mouse_btn(3'd0),.kms_level(1'b0),.kbd_mouse_type(2'd0),.kbd_mouse_data(8'd0),.rtc(65'd0),
-		.IO_UIO(iof),.IO_FPGA(1'b0),.IO_STROBE(ios),.IO_DIN(iod),.IO_WAIT(iow),._hsync(hs),._vsync(vs),.red(r),.green(g),.blue(b),.ntsc(ntsc),.ldata(al),.rdata(ar),
+		.IO_UIO(iof),.IO_FPGA(io_disk),.IO_STROBE(ios),.IO_DIN(iod),.IO_WAIT(iow),._hsync(hs),._vsync(vs),.red(r),.green(g),.blue(b),.ntsc(ntsc),.ldata(al),.rdata(ar),
 		.toccata_ena(1'b0),.toccata_base(8'd0),.cdtv_base(8'd0),.a2065_ena(1'b0),.a2065_base(8'd0),.cdtv_cs(1'b0),.cdtv_cs_sec(1'b0),.cdtv_cs_stch(1'b0),.cdtv_cs_nvr(1'b0),.cdtv_cs_card(1'b0),.cdtv_wr(1'b0),.cdtv_rd(1'b0),
 		.cdtv_uio_din(16'd0),.cdtv_subq_push(1'b0),.cdtv_subq_byte(8'd0),.cdtv_sten_pulse(1'b0),.cdtv_scor_pulse(1'b0),.cdtv_sbcp_pulse(1'b0),.cdtv_dma_ack(1'b0),
 		.cpucfg(cpucfg),.cachecfg(cachecfg),.memcfg(memcfg),.bootrom(bootrom),.ide_ext_irq(1'b0),.akiko_irq(1'b0),.ide_address(5'd0),.ide_write(1'b0),.ide_writedata(16'd0),.ide_read(1'b0),
@@ -76,18 +96,35 @@ module tb_chipram;
 	end
 	task host(input [3:0] c,input [7:0] v); begin @(negedge clk28); iof=1; iod={8'h00,4'hF,c}; ios=1; @(negedge clk28); ios=0; repeat(3) @(negedge clk28); iod={8'h00,v}; ios=1; @(negedge clk28); ios=0; repeat(3) @(negedge clk28); iof=0; repeat(3) @(negedge clk28); end endtask
 	integer ii; reg [8*100:1] f; wire iow;
-	// Main's upload of the Kickstart: UIO_MM2_WR with a 32-bit address, then bytes, waiting on IO_WAIT
+`ifndef ADF_TEST
+    // Main's upload of the Kickstart: UIO_MM2_WR with a 32-bit address, then bytes, waiting on IO_WAIT
 	task sb(input [7:0] v); begin iod={8'h00,v}; ios=1; @(negedge clk28); ios=0; @(negedge clk28); while(iow) @(negedge clk28); @(negedge clk28); end endtask
 	task upload; begin @(negedge clk28); iof=1; sb(8'hF0); sb(8'h00); sb(8'h00); sb(8'hF8); sb(8'h00); for(ii=32'h3C0000;ii<32'h3C0000+4096;ii=ii+1) begin sb(mem[ii][15:8]); sb(mem[ii][7:0]); end iof=0; repeat(3) @(negedge clk28);
 		bb_=0; repeat(400) @(posedge clk28); for(ii=32'h3C0000;ii<32'h3C0000+4096;ii=ii+1) if(ddr[ii]!==mem[ii]) bb_=bb_+1; $display("upload: 4096 words, %0d wrong in DDR3, word after it %h",bb_,ddr[32'h3C1000]); end endtask
-	integer bb_; integer cc=2000, cpu_t=0, aga=0;
+	integer bb_;
+`endif
+    integer cc=2000, cpu_t=0, aga=0;
 	initial begin
 		if(!$value$plusargs("prog=%s",f)) $finish; $readmemh(f,mem); if(!$value$plusargs("ccks=%d",cc)) cc=100000; if(!$value$plusargs("cpu=%d",cpu_t)) cpu_t=0; if(!$value$plusargs("aga=%d",aga)) aga=0;
-		stock=$test$plusargs("stock"); rom=$test$plusargs("rom"); for(ii=0;ii<4194304;ii=ii+1) ddr[ii]=(ii>=32'h3C0000 && $test$plusargs("upload"))?16'hDEAD:mem[ii]; #300 pinit=0; wait(cd);
+	`ifdef ADF_TEST
+        rom=1;
+        for (ii=0;ii<2048;ii=ii+4) dram.mem[64'h18f80000/8+ii/4] =
+            {mem['h3c0003+ii],mem['h3c0002+ii],mem['h3c0001+ii],mem['h3c0000+ii]};
+`else
+        stock=$test$plusargs("stock"); rom=$test$plusargs("rom"); for(ii=0;ii<4194304;ii=ii+1) ddr[ii]=(ii>=32'h3C0000 && $test$plusargs("upload"))?16'hDEAD:mem[ii];
+`endif
+        #300 pinit=0; wait(cd);
 		if (cf) $fatal(1,"PSRAM pair calibration failed");
 		for(ii=0;ii<4194304;ii=ii+1) begin p1.mem.mem[ii]=mem[ii][15:8]; p2.mem.mem[ii]=mem[ii][7:0]; end
 		rst_n=1; repeat(40) @(posedge clk28);
-		host(1,1); host(3,aga?8'h18:8'h08); host(4,cpu_t); host(5,8'h0F); repeat(40) @(posedge clk28); rst_ext=0; if($test$plusargs("upload")) begin host(1,4); repeat(200) @(posedge clk28); upload; end host(1,0); repeat(40) @(posedge clk28); #1 dut.CONTROL1.rst_cnt=3'd4;   // the reset normally lasts 4 frames
+		host(1,1); host(3,aga?8'h18:8'h08); host(4,cpu_t);
+`ifdef ADF_TEST
+        host(5,mb==8 ? 8'h33 : 8'h23); host(7,1);
+        repeat(40) @(posedge clk28); rst_ext=0;
+`else
+        host(5,8'h0F); repeat(40) @(posedge clk28); rst_ext=0; if($test$plusargs("upload")) begin host(1,4); repeat(200) @(posedge clk28); upload; end
+`endif
+        host(1,0); repeat(40) @(posedge clk28); #1 dut.CONTROL1.rst_cnt=3'd4;   // the reset normally lasts 4 frames
 	end
 `include "check.vh"
 	// disk DMA without a floppy: Paula's requests and data (sim_copies.sh) from a pseudo-random sequence that moves at any 7 MHz edge

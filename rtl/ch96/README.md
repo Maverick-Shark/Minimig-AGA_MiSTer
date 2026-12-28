@@ -95,6 +95,7 @@ Run from the repository root with Icarus Verilog, GHDL, Verilator, Python 3 and 
 ```sh
 export OUT="$(mktemp -d)"
 bash rtl/ch96/sim/run_memory.sh
+bash rtl/ch96/sim/run_pair.sh
 bash rtl/ch96/sim/full/run_fast.sh
 bash rtl/ch96/sim/run_lookahead.sh 1500000
 PLUS=+short_reset bash rtl/ch96/sim/full/run_full.sh 12000
@@ -103,14 +104,31 @@ for d in 6.5 8.5; do
     PLUS="+pad=$d" CASES="2:4 3:4" bash rtl/ch96/sim/full/run_chipram.sh 16000
 done
 PLUS="+rom +upload" CASES="2:4 3:4" bash rtl/ch96/sim/full/run_chipram.sh 16000
+ADF=1 PLUS="+pad=8.5" bash rtl/ch96/sim/full/run_chipram.sh 58000
 ```
 
 The standalone Fast RAM program uses the TG68K, CPU wrapper, AutoConfig and DDR
 controller. It checks longword and byte accesses, requests a synthetic sector from
 the Gayle IDE interface and copies it into the last 512 bytes of the board. It
-compares every word before jumping into Fast RAM to report completion. The chip bus in that test supplies an artificial reset ROM. The full
-chipset test instead models the fast port at fixed latency and compares PSRAM with
-a reference memory. Its disk DMA stimulus is synthetic. Neither test runs AmigaOS.
+compares every word before jumping into Fast RAM to report completion.
+
+By default the chipset test uses a fixed-latency fast port, generates synthetic DMA
+requests and checks PSRAM against the original chip bus timing. The ROM upload
+case also models stalls on the DDR3L bus.
+
+`ADF=1` uses the real Paula floppy FIFO and the cached DDR controller. An original
+boot ROM selects DF0, programs disk DMA and waits for DSKBLK. The host supplies
+one generated 512-byte Amiga sector encoded as 544 MFM words. The CPU copies the
+sector from Chip RAM to the end of the Fast RAM board and compares it. The bench
+also checks the stored words directly in both PSRAM models and DDR3L. It runs the
+68020 Max and 68EC030 with 4 and 8 MiB using the Amiga menu configuration bytes.
+These are functional simulations. They do not run Kickstart, AmigaOS or Main.
+
+The pad delays are assumptions. At the template model's 0.3 ns SIO delay relative
+to SCLK, the model reports input hold warnings. The pair test also uses an
+illustrative 2.5 ns SIO delay with CE# unchanged. It checks all three capture
+settings without input timing warnings in that case. The FPGA timing report
+does not measure delays through the HPS loan pins. Board verification is needed.
 
 ### Remaining limitations
 
@@ -121,13 +139,11 @@ a reference memory. Its disk DMA stimulus is synthetic. Neither test runs AmigaO
 - Chip RAM fetches on the 68020 Max and 68030 use the chip bus and a small
   instruction cache. Installing Fast RAM can improve performance.
 
-## Kickstart and cartridge (`rom_ch96.sv`)
+## Kickstart and cartridge
 
-In DDR3, byte $18800000 + `ram_address`, the same place the 68020/030 fetch it from through `ddram_ctrl`
-(turbo Kickstart). `minimig.v` decodes ROM cycles without the bus phase (`GARY_ROM`) and holds DTACK (`rom_nrdy`)
-until the word is there. Main's uploads come the same way with the CPU halted. A 2 KB cache is looked
-up at every clk_28, before AS, so a hit has no wait state: Kickstart 1.3's memory clear loop takes 22.04 CPU
-clocks per pass, as on an ideal ROM. Only misses wait for DDR3, so ROM code is nearly cycle-exact.
+Main uploads the ROM with the CPU halted. The chipset and the fast 68020/030 path
+share its DDR3L mapping at `18800000` plus the mapped ROM address. The chipset
+checks a 2 KiB cache before AS. A miss delays DTACK until the word arrives.
 
 Main and the FPGA must use matching shared addresses. Drive sounds start at
 `19800000`, the A2065 mailbox at `19F00000` and file sharing at `19FF4000`.
