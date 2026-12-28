@@ -51,10 +51,13 @@ set_global_assignment -name ROUTER_CLOCKING_TOPOLOGY_ANALYSIS ON
 set_global_assignment -name ECO_OPTIMIZE_TIMING ON
 set_global_assignment -name PERIPHERY_TO_CORE_PLACEMENT_AND_ROUTING_OPTIMIZATION ON
 set_global_assignment -name PHYSICAL_SYNTHESIS_ASYNCHRONOUS_SIGNAL_PIPELINING ON
-set_global_assignment -name ALM_REGISTER_PACKING_EFFORT LOW
-set_global_assignment -name ROUTER_REGISTER_DUPLICATION ON
-set_global_assignment -name PLACEMENT_EFFORT_MULTIPLIER 2.0
-set_global_assignment -name SEED 24
+set_global_assignment -name ALM_REGISTER_PACKING_EFFORT MEDIUM
+set_global_assignment -name SEED 6
+
+# The chipset clock fans out to over 23,000 loads. A regional clock
+# forces the CPU and chipset into one quadrant and exhausts its routes.
+set_instance_assignment -name GLOBAL_SIGNAL "GLOBAL CLOCK" -to "emu|clocks_ch96|pll|pll_inst|altera_pll_i|outclk_wire[3]"
+set_instance_assignment -name GLOBAL_SIGNAL "GLOBAL CLOCK" -to "emu|clocks_ch96|pll|pll_inst|altera_pll_i|outclk_wire[2]"
 
 # Minimig
 set_global_assignment -name VERILOG_MACRO "MISTER_CHAMELEON96=1"
