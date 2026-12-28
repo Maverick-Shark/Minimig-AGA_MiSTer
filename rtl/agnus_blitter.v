@@ -96,7 +96,11 @@ module agnus_blitter
 	output	[15:0] data_out,			// bus data out
 	input 	[8:1] reg_address_in,		// register address inputs
 	output 	[20:1] address_out, 		// chip address outputs
-	output 	reg [8:1] reg_address_out	// register address outputs
+	output 	reg [8:1] reg_address_out,	// register address outputs
+	output	pk_req,						// ch96 look-ahead: the next slot, valid while clkena=0 (channel request,
+	output	pk_we,						//   before Agnus' own conditions), its pointer and the word it would write
+	output	[20:1] pk_address,
+	output	[15:0] pk_data
 );
 
 //register names and adresses		
@@ -499,6 +503,23 @@ always @(posedge clk)
   		zero <= 0;
   end
 
+// ch96 look-ahead. Nothing but register writes and the D hold register change at the
+// end of a half slot with clkena=0: use their next values.
+wire        pk_wc0  = reg_address_in[8:1]==BLTCON0[8:1];
+wire [3:0]  pk_use  = pk_wc0 ? {data_in[11:9], data_in[8] & enad & ~busy} : {usea, useb, usec, used};
+wire        pk_one  = bltcon1_write ? data_in[1] : bltcon1[1];
+wire        pk_sing = bltcon1_write ? data_in[4] : bltcon1[4];
+assign pk_req = ~freeze_on_bltcon1 & (
+	blt_state==BLT_A  ? pk_use[3] :
+	blt_state==BLT_B  ? 1'b1 :
+	blt_state==BLT_C  ? pk_use[1] :
+	blt_state==BLT_D  ? pk_use[0] & pipeline_full :
+	blt_state==BLT_F  ? 1'b1 :
+	blt_state==BLT_L2 ? pk_use[1] :
+	blt_state==BLT_L4 ? pk_use[1] & (~pk_one | ~pk_sing | first_pixel) : 1'b0);
+assign pk_we   = blt_state==BLT_D || blt_state==BLT_F || blt_state==BLT_L4;
+assign pk_data = bltdhold;   // final: at least one state separates store_result from a write
+
 //channel D data output
 assign data_out[15:0] = ackdma && chsel[1:0]==CHD ? bltdhold[15:0] : 16'h00_00;
 assign we = ackdma && chsel[1:0]==CHD ? 1'b1 : 1'b0;
@@ -601,6 +622,7 @@ agnus_blitter_adrgen address_generator_1
 	.addmod(addmod),
 	.submod(submod),
 	.sign_out(sign_out),
+	.pk_address(pk_address),
 	.data_in(data_in),
 	.reg_address_in(reg_address_in),
 	.address_out(address_out)

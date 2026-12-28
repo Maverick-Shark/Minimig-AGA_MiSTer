@@ -147,6 +147,7 @@ module fx68k(
 	input enPhi1, enPhi2,	// Clock enables. Next cycle is PHI1 or PHI2
 
 	output eRWn, output ASn, output LDSn, output UDSn,
+	output pkLDSn, output pkUDSn,	// ch96 look-ahead: LDSn/UDSn of this bus cycle, valid from ASn on (writes assert them a clock later)
 	output logic E, output VMAn,	
 	
 `ifdef USE_E_CLKEN
@@ -373,6 +374,7 @@ module fx68k(
 		.aob0, .isWrite( Nanod.isWrite), .isRmc( Nanod.isRmc), .isByte( busIsByte), .busAvail,
 		.bciWrite, .addrOe, .bgBlock, .waitBusCycle, .busStarting, .busAddrErr,
 		.rDtack, .BeDebounced, .Vpai,
+		.pkLDSn, .pkUDSn,
 		.ASn, .LDSn, .UDSn, .eRWn);
 		
 	busArbiter busArbiter( .Clks, .BRi, .BgackI, .Halti, .bgBlock, .busAvail, .BGn);
@@ -2278,6 +2280,7 @@ module busControl( input s_clks Clks, input enT1, input enT4,
 		output bciWrite,			// Used for SSW on bus/addr error
 		
 		input rDtack, BeDebounced, Vpai,
+		output pkLDSn, output pkUDSn,
 		output ASn, output LDSn, output UDSn, eRWn);
 
 	reg rAS, rLDS, rUDS, rRWn;
@@ -2300,6 +2303,8 @@ module busControl( input s_clks Clks, input enT1, input enT4,
 	wire isRcmReset = bcComplete & bcReset & isRmcReg;
 	
 	assign busAddrErr = aob0 & ~bciByte;
+	assign pkUDSn = bciByte &  aob0;
+	assign pkLDSn = bciByte & ~aob0;
 	
 	// Bus retry not really supported.
 	// It's BERR and HALT and not address error, and not read-modify cycle.

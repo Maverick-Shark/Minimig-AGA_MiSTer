@@ -1,8 +1,8 @@
-# Chameleon96 framework constraints (replaces sys/sys_top.sdc for Minimig_ch96).
-# sys_top is the root entity (decision D1), so names carry no sys_top| prefix.
-# The board has no FPGA oscillator: the 50 MHz reference is HPS h2f_user1_clk
-# (exported by sysmem_lite as clk_50m). ALSA/SPI is disabled (MISTER_DISABLE_ALSA).
+# Adapted from teiram/Minimig-AGA_MiSTer_ch96: in this repository sys_top is the project top
+# (sys/ framework), so instance paths start at the root, without his sys_top| prefix.
 # Specify root clocks
+# The Chameleon96 has no FPGA-side oscillator: all 50 MHz refclks are
+# derived from the HPS h2f_user1_clk (exposed by sys_top as clk_50m).
 create_clock -period "50.0 MHz"  [get_pins -compatibility_mode *|h2f_user1_clk] -name h2f_user1_clk
 create_clock -period "100.0 MHz" [get_pins -compatibility_mode *|h2f_user0_clk]
 create_clock -period "10.0 MHz"  [get_pins -compatibility_mode hdmi_i2c|out_clk] -name hdmi_sck
@@ -18,6 +18,7 @@ set_clock_groups -exclusive \
    -group [get_clocks { hdmi_sck}] \
    -group [get_clocks { *|h2f_user0_clk}] \
    -group [get_clocks { h2f_user1_clk}]
+
 
 set_false_path -to   {cfg[*]}
 set_false_path -from {cfg[*]}
@@ -42,8 +43,8 @@ set_false_path -to   {*_osd|half}
 
 set_false_path -to   {WIDTH[*] HFP[*] HS[*] HBP[*] HEIGHT[*] VFP[*] VS[*] VBP[*]}
 set_false_path -from {WIDTH[*] HFP[*] HS[*] HBP[*] HEIGHT[*] VFP[*] VS[*] VBP[*]}
-set_false_path -to   {FB_BASE[*] FB_BASE[*] FB_WIDTH[*] FB_HEIGHT[*] LFB_HMIN[*] LFB_HMAX[*] LFB_VMIN[*] LFB_VMAX[*]}
-set_false_path -from {FB_BASE[*] FB_BASE[*] FB_WIDTH[*] FB_HEIGHT[*] LFB_HMIN[*] LFB_HMAX[*] LFB_VMIN[*] LFB_VMAX[*]}
+set_false_path -to   {FB_BASE[*] FB_WIDTH[*] FB_HEIGHT[*] LFB_HMIN[*] LFB_HMAX[*] LFB_VMIN[*] LFB_VMAX[*]}
+set_false_path -from {FB_BASE[*] FB_WIDTH[*] FB_HEIGHT[*] LFB_HMIN[*] LFB_HMAX[*] LFB_VMIN[*] LFB_VMAX[*]}
 set_false_path -to   {vol_att[*] scaler_flt[*] led_overtake[*] led_state[*]}
 set_false_path -from {vol_att[*] scaler_flt[*] led_overtake[*] led_state[*]}
 set_false_path -from {aflt_* acx* acy* areset* arc*}
@@ -65,10 +66,92 @@ set_false_path -from {ascal|o_hsize* ascal|o_vsize*}
 set_false_path -from {mcp23009|flg_*}
 set_false_path -to   {sysmem|fpga_interfaces|clocks_resets|f2h*}
 
-# Step 2 bring-up screen (rtl/ch96_diag.sv).
-# det samples a clk_ram waveform with the phase-stepped clk_cap on purpose:
-# there is no fixed relation to check.
-set_false_path -to {emu|ch96_diag|det}
-# The text logic only advances on ce_pix, every 8th clk_114 cycle.
-set_multicycle_path -from {emu|ch96_diag|hex_overlay|* emu|ch96_diag|hbl_i emu|ch96_diag|vbl_i emu|ch96_diag|border} -to {emu|ch96_diag|rgb_q*} -setup 4
-set_multicycle_path -from {emu|ch96_diag|hex_overlay|* emu|ch96_diag|hbl_i emu|ch96_diag|vbl_i emu|ch96_diag|border} -to {emu|ch96_diag|rgb_q*} -hold 3
+# ---------------------------------------------------------------------------
+# Minimig core (Chameleon96): one PLL (rtl/ch96/pll_ch96.v)
+#   C0 clk_ram 141.9 MHz (PSRAM), C1 clk_cap (PSRAM capture, phase-stepped),
+#   C2 clk_114 113.5 MHz (CPU cache, DDR3, video), C3 clk_sys 28.4 MHz
+# ---------------------------------------------------------------------------
+set mpll    {emu|clocks_ch96|pll|pll_inst|altera_pll_i|cyclonev_pll}
+set clk_ram [get_clocks "$mpll|counter[0].output_counter|divclk"]
+set clk_cap [get_clocks "$mpll|counter[1].output_counter|divclk"]
+set clk_114 [get_clocks "$mpll|counter[2].output_counter|divclk"]
+set clk_28  [get_clocks "$mpll|counter[3].output_counter|divclk"]
+
+# ---- PSRAM side
+# the pad sampling on clk_cap is untimed, the calibration finds the eye
+set_false_path -from $clk_ram -to $clk_cap
+set_false_path -from $clk_28  -to $clk_cap
+set_false_path -from $clk_114 -to $clk_cap
+# keep the loan pad -> pp/pn routes equal (as in PSRAMTest, FINDINGS 38): a clock on the loan inputs makes
+# the paths visible, loose delays keep them analysed, set_max_skew is the constraint. 0.8 ns is a
+# target the fitter cannot fully meet, so it keeps minimising.
+create_clock -name psram_sio -period 10 [get_pins -compatibility_mode {loan_io_inst|loanio_in[*]}]
+set_max_delay -from [get_clocks psram_sio] -to [get_registers {*|psram:*|pp[*] *|psram:*|pn[*]}] 100
+set_min_delay -from [get_clocks psram_sio] -to [get_registers {*|psram:*|pp[*] *|psram:*|pn[*]}] -100
+set_max_skew  -from_clock [get_clocks psram_sio] -to [get_registers {*|psram:*|pp[*] *|psram:*|pn[*]}] 0.8
+
+# chipram_ch96 takes clk_28 signals only 5 clk_ram after the clk_28 edge that starts a half
+# slot (edges 25 and 5 of its counter); the simulation (rtl/ch96/sim/full) shows them final from
+# that edge on. Only cck is sampled at every clk_ram.
+set bridge_in [get_registers {*|chipram_ch96:bridge|pend *|chipram_ch96:bridge|p_rd *|chipram_ch96:bridge|p_cpu *|chipram_ch96:bridge|m_* *|chipram_ch96:bridge|dsk_wr}]
+set_multicycle_path -setup -end 5 -from $clk_28 -to $bridge_in
+set_multicycle_path -hold  -end 4 -from $clk_28 -to $bridge_in
+
+# Read data loops back to the bridge through the chipset's data bus (rdata -> custom_data_in -> pk_*
+# and ram_data). Never used there: the bus carries memory data only while Agnus reads (cck=1),
+# and what is sampled then does not depend on it. Checked by inverting rdata around both
+# sampling edges in the full simulation.
+set_false_path -from [get_registers {*|chipram_ch96:bridge|rdata*}] -to $bridge_in
+
+# Read data at C=3: 8 or more clk_ram before its use, except word 0 of a 4-word fetch from the last
+# word of its line (4 in simulation, 2 by calculation right after a 32-bit CPU access).
+set_multicycle_path -setup -start 2 -from [get_registers {*|chipram_ch96:bridge|rdata*}] -to $clk_28
+set_multicycle_path -hold  -start 1 -from [get_registers {*|chipram_ch96:bridge|rdata*}] -to $clk_28
+
+# Two paths that need no timing. Not for the fitter: SEED 6 was placed without these rules, and they change the placement.
+if {![string equal "quartus_fit" $::TimeQuestInfo(nameofexecutable)]} {
+	# The calibration's busy flag gates qvalid, so it reaches the enables of rdata*. It only changes while the
+	# core is held in reset (chipram_ready low), when nobody uses rdata*.
+	set_false_path -from [get_registers {*|psram_cal3:cal|busy}] -to [get_registers {*|chipram_ch96:bridge|rdata*}]
+
+	# Kickstart lines (rom_ch96): b0/b1 (clk_114) are written together with `got`, and taken one clk_28 or more
+	# after `got` was sampled. They change again only in the next request, many clocks later.
+	set_multicycle_path -setup -start 2 -from [get_registers {*|rom_ch96:rom|b0[*] *|rom_ch96:rom|b1[*]}] -to [get_registers {*|rom_ch96:rom|f_d[*]}]
+	set_multicycle_path -hold  -start 2 -from [get_registers {*|rom_ch96:rom|b0[*] *|rom_ch96:rom|b1[*]}] -to [get_registers {*|rom_ch96:rom|f_d[*]}]
+}
+
+# ---- stock Minimig.sdc, for the clocks and blocks that remain
+set_multicycle_path -from {emu|cpu_wrapper|cpu_inst*} -to {emu|ram2|*} -setup 2
+set_multicycle_path -from {emu|cpu_wrapper|cpu_inst*} -to {emu|ram2|*} -hold 1
+
+set_false_path -from {*|chipdma_arb|dma_ddr_addr_r*} -to {*|ram2|*}
+set_false_path -from {*|chipdma_arb|dma_ddr_wr_r*}   -to {*|ram2|*}
+set_false_path -from {*|chipdma_arb|dma_ddr_l_r*}    -to {*|ram2|*}
+set_false_path -from {*|chipdma_arb|dma_ddr_u_r*}    -to {*|ram2|*}
+set_false_path -from {*|chipdma_arb|dma_ddr_cs_r*}   -to {*|ram2|dmaCS_sync*}
+set_false_path -from {*|ram2|dmaACK_r*}              -to {*|chipdma_arb|ddr_in_ack_sync*}
+
+set_false_path -from {emu|cpu_wrapper|z3ram_*}
+set_false_path -from {emu|cpu_wrapper|z2ram_*}
+set_false_path -from {emu|minimig|USERIO1|cpu_config*}
+set_false_path -from {emu|minimig|USERIO1|ide_config*}
+set_false_path -from {emu|minimig|USERIO1|bootrom}
+set_false_path -from {emu|minimig|CPU1|halt}
+
+set_multicycle_path -setup 2 -from $clk_28 -to $clk_114
+set_multicycle_path -hold  1 -from $clk_28 -to $clk_114
+set_multicycle_path -from {emu|cpu_wrapper|cycles|hold} -to {emu|ram2|*} -setup 1
+set_multicycle_path -from {emu|cpu_wrapper|cycles|hold} -to {emu|ram2|*} -hold 0
+set_multicycle_path -from {emu|cpu_wrapper|inflight} -to {emu|ram2|*} -setup 1
+set_multicycle_path -from {emu|cpu_wrapper|inflight} -to {emu|ram2|*} -hold 0
+
+set_multicycle_path -to {*Hq2x*} -setup 2
+set_multicycle_path -to {*Hq2x*} -hold 1
+set_multicycle_path -from $clk_114 -to {ascal|*} -setup 2
+set_multicycle_path -from $clk_114 -to {ascal|*} -hold 1
+
+if {[string equal "quartus_fit" $::TimeQuestInfo(nameofexecutable)]} {
+	set_clock_uncertainty -add -setup -from $clk_114 -to $clk_114 0.6
+	set_clock_uncertainty -add -setup -from $clk_28  -to $clk_114 0.6
+	set_clock_uncertainty -add -setup -from $clk_ram -to $clk_ram 0.2
+}

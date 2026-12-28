@@ -58,7 +58,12 @@ assign sel_chipram   = !cpu_addr[31:21] && cchip;
 
 assign ramaddr[28]    = sel_z2ram | sel_z3ram1;
 assign ramaddr[27]    = sel_z3ram0 | (sel_z3ram1 & cpu_addr[27]);
+`ifdef MISTER_CHAMELEON96
+// Kickstart is in DDR3 too: 26 = 1, 25..23 = 101
+assign ramaddr[26:23] = (sel_z3ram0 | sel_z3ram1) ? cpu_addr[26:23] : sel_kickram ? 4'b1101 : (sel_rtg ? 4'b1110 : {4{sel_dd}});
+`else
 assign ramaddr[26:23] = (sel_z3ram0 | sel_z3ram1) ? cpu_addr[26:23] : (sel_rtg ? 4'b1110 : {4{sel_dd}});
+`endif
 assign ramaddr[22:19] = {4{sel_dd}} | cpu_addr[22:19];
 assign ramaddr[18]    =    sel_dd   | (sel_kicklower & bootrom) | cpu_addr[18];
 assign ramaddr[17:16] = {2{sel_dd}} | cpu_addr[17:16];

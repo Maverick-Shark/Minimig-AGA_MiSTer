@@ -59,17 +59,6 @@ wire        forced_scandoubler;
 
 wire        io_strobe;
 wire        io_wait;
-`ifdef MISTER_CHAMELEON96
-`include "rtl/ch96_pll_plan.vh"
-// Step 1 only: the Amiga is held in reset and nothing consumes the HPS memory
-// writes. userio raises IO_WAIT on a memory write and releases it on the
-// falling edge of host_ack, i.e. after a host bus cycle of the reset core,
-// which Step 1 does not exercise. Do not let a stuck wait stall the HPS loader.
-// Writes may be overwritten inside userio while IO_WAIT is not honoured; that
-// is harmless while the core is held in reset. Step 6 restores the minimig
-// IO_WAIT output (held high until the memory calibration is done).
-assign io_wait = 1'b0;
-`endif
 wire        io_fpga;
 wire        io_uio;
 wire [15:0] io_din;
@@ -162,10 +151,8 @@ wire [15:0] arb_chip_wr;
 wire [35:0] EXT_BUS;
 hps_ext hps_ext(.*, .ide_req(ide_fast ? ide_f_req : ide_c_req),  .ide_din(ide_fast ? ide_f_readdata : ide_c_readdata));
 
-`ifndef MISTER_CHAMELEON96
 assign LED_POWER[1] = 1;
 assign LED_DISK     = {1'b0, ide_fast ? ide_f_led : ide_c_led};
-`endif
 
 assign VGA_SCALER   = FB_EN;
 
@@ -174,24 +161,20 @@ wire clk_sys;
 wire locked;
 
 `ifdef MISTER_CHAMELEON96
-// Step 2: PSRAM clocks added. clk_ram = R x clk_sys drives the PSRAM engines,
-// clk_cap (same frequency, phase stepped) captures the read data.
-wire clk_ram;
-wire clk_cap;
 
-pll_ch96 pll
+// rtl/ch96: clk_114 and clk_sys as below, plus the PSRAM clocks, 5 x clk_sys
+wire clk_ram, clk_cap;
+wire dps_req_tgl, dps_req_up, dps_done_tgl, dps_err, cal_busy;
+wire chipram_ready;
+clocks_ch96 clocks_ch96
 (
-	.refclk(CLK_50M),
-	.rst(1'b0),
-	.outclk_0(clk_114),
-	.outclk_1(clk_sys),
-	.outclk_2(clk_ram),
-	.outclk_3(clk_cap),
-	.reconfig_to_pll(reconfig_to_pll),
-	.reconfig_from_pll(reconfig_from_pll),
-	.locked(locked)
+	.clk_50(CLK_50M), .ntsc(ntsc),
+	.clk_ram(clk_ram), .clk_cap(clk_cap), .clk_114(clk_114), .clk_28(clk_sys), .locked(locked),
+	.cal_busy(cal_busy), .dps_req_tgl(dps_req_tgl), .dps_req_up(dps_req_up), .dps_done_tgl(dps_done_tgl), .dps_err(dps_err)
 );
+
 `else
+
 pll pll
 (
 	.refclk(CLK_50M),
@@ -201,20 +184,13 @@ pll pll
 	.reconfig_from_pll(reconfig_from_pll),
 	.locked(locked)
 );
-`endif
 
 wire [63:0] reconfig_to_pll;
 wire [63:0] reconfig_from_pll;
 wire        cfg_waitrequest;
-`ifdef MISTER_CHAMELEON96
-wire        cfg_write;
-wire  [5:0] cfg_address;
-wire [31:0] cfg_data;
-`else
 reg         cfg_write;
 reg   [5:0] cfg_address;
 reg  [31:0] cfg_data;
-`endif
 
 pll_cfg pll_cfg
 (
@@ -230,7 +206,6 @@ pll_cfg pll_cfg
 	.reconfig_from_pll(reconfig_from_pll)
 );
 
-`ifndef MISTER_CHAMELEON96
 always @(posedge CLK_50M) begin
 	reg ntscd = 0, ntscd2 = 0;
 	reg [2:0] state = 0;
@@ -266,38 +241,16 @@ always @(posedge CLK_50M) begin
 		endcase
 	end
 end
+
 `endif
 
 `ifdef MISTER_CHAMELEON96
-// Chameleon96 bring-up, Step 1 (framework only): the Amiga is held in reset.
-// ch96_hold is replaced by the memory-calibration status in Step 6.
-wire ch96_hold = 1'b1;
-wire reset   = ch96_hold;
-wire reset_d = ch96_hold;
-
-// Bring-up lights on the board LEDs, until the Amiga gets its LEDs back (Step 6):
-//   D5 blinks: the core clock clk_sys runs (the HPS application needs it to talk to the core)
-//   D6 blinks: the 50 MHz clock from the HPS runs
-//   D7 lit:    the core PLL is locked
-reg [24:0] ch96_blink_sys = 0;
-reg [25:0] ch96_blink_50  = 0;
-always @(posedge clk_sys) ch96_blink_sys <= ch96_blink_sys + 1'd1;
-always @(posedge CLK_50M) ch96_blink_50  <= ch96_blink_50  + 1'd1;
-assign LED_USER  = ch96_blink_sys[24];
-assign LED_DISK  = {1'b1, ch96_blink_50[25]};
-assign LED_POWER = {1'b1, locked};
-
-// PSRAM bus idle until the controller arrives (Steps 3-6).
-assign PSRAM_SCLK     = 1'b0;
-assign PSRAM_CE_N     = 1'b1;
-assign PSRAM_SIO_OUT  = 4'b0000;
-assign PSRAM_SIO_OE   = 4'b0000;
-assign PSRAM2_SCLK    = 1'b0;
-assign PSRAM2_CE_N    = 1'b1;
-assign PSRAM2_SIO_OUT = 4'b0000;
-assign PSRAM2_SIO_OE  = 4'b0000;
+reg [1:0] chipram_rdy = 0;     // no reset release before the PSRAMs are calibrated
+always @(posedge clk_sys or negedge locked) if(!locked) chipram_rdy <= 0; else chipram_rdy <= {chipram_rdy[0], chipram_ready};
+wire reset = ~locked | ~chipram_rdy[1] | buttons[1] | RESET;
 `else
 wire reset = ~locked | buttons[1] | RESET;
+`endif
 
 reg reset_d;
 always @(posedge clk_sys, posedge reset) begin
@@ -311,7 +264,6 @@ always @(posedge clk_sys, posedge reset) begin
 		reset_d <= rs;
 	end
 end
-`endif
 
 //// amiga clocks ////
 wire       clk7_en;
@@ -380,6 +332,7 @@ wire        chip_dtack;
 wire        chip_as;
 wire        chip_uds;
 wire        chip_lds;
+wire        chip_pk_uds, chip_pk_lds;
 wire        chip_rw;
 wire [15:0] chip_dout;
 wire [15:0] chip_din;
@@ -438,6 +391,8 @@ cpu_wrapper cpu_wrapper
 	.chip_as      (chip_as         ),
 	.chip_uds     (chip_uds        ),
 	.chip_lds     (chip_lds        ),
+	.chip_pk_uds  (chip_pk_uds     ),
+	.chip_pk_lds  (chip_pk_lds     ),
 	.chip_rw      (chip_rw         ),
 	.chip_dtack   (chip_dtack      ),
 	.chip_ipl     (chip_ipl        ),
@@ -528,6 +483,57 @@ wire [15:0] dma_ddr_rd;
 wire [15:0] ram_dout1;
 wire        ram_ready1;
 
+`ifdef MISTER_CHAMELEON96
+
+wire        pk_dma, pk_dma_we, pk_dma_dsk, pk_cpu, pk_cpu_rd, pk_cpu_long, slot_dma_we;
+wire [22:1] pk_dma_addr;
+wire  [1:0] pk_dma_len, pk_cpu_be;
+wire [15:0] pk_dma_data, chipram_q;
+
+// Kickstart and Zorro RAM are in DDR3 (ram2): nothing uses the CPU port of sdram_ctrl
+assign ram_dout1  = 16'd0;
+assign ram_ready1 = 1'b0;
+
+chipram_top_ch96 chipram
+(
+	.clk_ram(clk_ram), .clk_cap(clk_cap), .locked(locked), .ready(chipram_ready), .cal_busy(cal_busy),
+	.cck(cck),
+	.pk_dma(pk_dma), .pk_dma_we(pk_dma_we), .pk_dma_dsk(pk_dma_dsk), .pk_dma_addr(pk_dma_addr), .pk_dma_len(pk_dma_len), .pk_dma_data(pk_dma_data),
+	.pk_cpu(pk_cpu), .pk_cpu_rd(pk_cpu_rd), .pk_cpu_be(pk_cpu_be), .pk_cpu_long(pk_cpu_long),
+	.slot_dma_we(slot_dma_we), .ram_address(ram_address[22:1]), .ram_data(ram_data), .ram_data2(chip_din2),
+	.rdata(chipram_q), .rdata2(chip_rd2), .rdata48(chip48),
+	.dps_req_tgl(dps_req_tgl), .dps_req_up(dps_req_up), .dps_done_tgl(dps_done_tgl), .dps_err(dps_err),
+	.ce1_n(PSRAM_CE_N),  .sio1_out(PSRAM_SIO_OUT),  .sio1_oe(PSRAM_SIO_OE),  .sio1_in(PSRAM_SIO_IN),
+	.ce2_n(PSRAM2_CE_N), .sio2_out(PSRAM2_SIO_OUT), .sio2_oe(PSRAM2_SIO_OE), .sio2_in(PSRAM2_SIO_IN)
+);
+assign PSRAM_SCLK  = clk_ram;
+assign PSRAM2_SCLK = clk_ram;
+
+wire        rom_as, rom_sel, rom_rd, rom_wr_ok, rom_nrdy;
+wire  [1:0] rom_be;
+wire [22:1] rom_addr;
+wire [15:0] rom_wdata, rom_q;
+wire [28:0] romm_address;
+wire  [7:0] romm_burstcount, romm_byteenable;
+wire        romm_read, romm_write, romm_waitrequest, romm_readdatavalid;
+wire [63:0] romm_writedata, romm_readdata;
+
+rom_ch96 rom
+(
+	.clk_28(clk_sys), .rst(reset_d),
+	.as(rom_as), .sel(rom_sel), .rd(rom_rd), .wr_ok(rom_wr_ok), .be(rom_be), .addr(rom_addr), .wdata(rom_wdata), .nrdy(rom_nrdy), .q(rom_q),
+	.clk_114(clk_114),
+	.m_address(romm_address), .m_burstcount(romm_burstcount), .m_read(romm_read), .m_write(romm_write), .m_writedata(romm_writedata), .m_byteenable(romm_byteenable),
+	.m_waitrequest(romm_waitrequest), .m_readdata(romm_readdata), .m_readdatavalid(romm_readdatavalid)
+);
+
+wire   ram_is_psram = ~|ram_address[22:21] | (ram_address[22:21] == 2'b10 & ~&ram_address[20:19]);
+assign ramdata_in   = ram_is_psram ? chipram_q : rom_q;
+
+assign {SDRAM_DQ, SDRAM_A, SDRAM_BA, SDRAM_CLK, SDRAM_CKE, SDRAM_DQML, SDRAM_DQMH, SDRAM_nWE, SDRAM_nCAS, SDRAM_nRAS, SDRAM_nCS} = 'Z;
+
+`else
+
 sdram_ctrl ram1
 (
 	.sysclk       (clk_114         ),
@@ -570,6 +576,8 @@ sdram_ctrl ram1
 	.chipWR2      (arb_chip_wr2    ),
 	.chipRD2      (chip_rd2        )
 );
+
+`endif
 
 chipdma_arb chipdma_arb
 (
@@ -630,13 +638,6 @@ chipdma_arb chipdma_arb
 wire [15:0] ram_dout2;
 wire        ram_ready2;
 
-`ifdef MISTER_CHAMELEON96
-// DDR3 stays idle while the Amiga is held in reset (Step 1).
-wire ch96_ddram_rd, ch96_ddram_we;
-assign DDRAM_RD = ch96_ddram_rd & ~ch96_hold;
-assign DDRAM_WE = ch96_ddram_we & ~ch96_hold;
-
-`endif
 ddram_ctrl ram2
 (
 	.sysclk       (clk_114         ),
@@ -652,18 +653,10 @@ ddram_ctrl ram2
 	.DDRAM_ADDR   (DDRAM_ADDR      ),
 	.DDRAM_DOUT   (DDRAM_DOUT      ),
 	.DDRAM_DOUT_READY(DDRAM_DOUT_READY),
-`ifdef MISTER_CHAMELEON96
-	.DDRAM_RD     (ch96_ddram_rd   ),
-`else
 	.DDRAM_RD     (DDRAM_RD        ),
-`endif
 	.DDRAM_DIN    (DDRAM_DIN       ),
 	.DDRAM_BE     (DDRAM_BE        ),
-`ifdef MISTER_CHAMELEON96
-	.DDRAM_WE     (ch96_ddram_we   ),
-`else
 	.DDRAM_WE     (DDRAM_WE        ),
-`endif
 
 	.mem2_address      (mem2_address),
 	.mem2_burstcount   (mem2_burstcount),
@@ -729,6 +722,30 @@ wire        io_mem_readdatavalid, io_mem_waitrequest;
 
 wire [28:0] dsnd_addr;
 wire        dsnd_rd, dsnd_busy, dsnd_ready;
+
+wire [28:0] low2_address;
+wire [7:0]  low2_burstcount, low2_byteenable;
+wire        low2_read, low2_write;
+wire [63:0] low2_writedata, low2_readdata;
+wire        low2_readdatavalid, low2_waitrequest;
+
+`ifdef MISTER_CHAMELEON96
+// Kickstart goes before the network card and the drive sounds
+a2065_ddram_arbiter rom_arb
+(
+	.clk(clk_114), .rst(reset_d),
+	.m0_address(romm_address), .m0_burstcount(romm_burstcount), .m0_read(romm_read), .m0_readdata(romm_readdata), .m0_readdatavalid(romm_readdatavalid),
+	.m0_writedata(romm_writedata), .m0_byteenable(romm_byteenable), .m0_write(romm_write), .m0_waitrequest(romm_waitrequest),
+	.m1_address(low2_address), .m1_burstcount(low2_burstcount), .m1_read(low2_read), .m1_readdata(low2_readdata), .m1_readdatavalid(low2_readdatavalid),
+	.m1_writedata(low2_writedata), .m1_byteenable(low2_byteenable), .m1_write(low2_write), .m1_waitrequest(low2_waitrequest),
+	.s_address(mem2_address), .s_burstcount(mem2_burstcount), .s_read(mem2_read), .s_readdata(mem2_readdata), .s_readdatavalid(mem2_readdatavalid),
+	.s_writedata(mem2_writedata), .s_byteenable(mem2_byteenable), .s_write(mem2_write), .s_waitrequest(mem2_waitrequest)
+);
+`else
+assign mem2_address = low2_address, mem2_burstcount = low2_burstcount, mem2_read = low2_read, mem2_write = low2_write;
+assign mem2_writedata = low2_writedata, mem2_byteenable = low2_byteenable;
+assign low2_readdata = mem2_readdata, low2_readdatavalid = mem2_readdatavalid, low2_waitrequest = mem2_waitrequest;
+`endif
 
 a2065_ddram_arbiter dsnd_arb
 (
@@ -797,15 +814,15 @@ a2065_ddram_arbiter #(.FAIR(1)) rtg_arb
 	.m1_write        (rtg_mem_write),
 	.m1_waitrequest  (rtg_mem_waitrequest),
 
-	.s_address       (mem2_address),
-	.s_burstcount    (mem2_burstcount),
-	.s_read          (mem2_read),
-	.s_readdata      (mem2_readdata),
-	.s_readdatavalid (mem2_readdatavalid),
-	.s_writedata     (mem2_writedata),
-	.s_byteenable    (mem2_byteenable),
-	.s_write         (mem2_write),
-	.s_waitrequest   (mem2_waitrequest)
+	.s_address       (low2_address),
+	.s_burstcount    (low2_burstcount),
+	.s_read          (low2_read),
+	.s_readdata      (low2_readdata),
+	.s_readdatavalid (low2_readdatavalid),
+	.s_writedata     (low2_writedata),
+	.s_byteenable    (low2_byteenable),
+	.s_write         (low2_write),
+	.s_waitrequest   (low2_waitrequest)
 );
 
 wire [15:0] fastchip_dout;
@@ -843,6 +860,14 @@ always @(posedge clk_sys) begin
 	if (old_rst & cpu_rst & cpu_nrst_out) akiko_rst_cnt <= akiko_rst_cnt + 1'd1;
 end
 
+wire [31:0] rtg_base;
+`ifdef MISTER_CHAMELEON96
+// the Amiga RTG driver works with the DE10 address of the card's memory, $27000000: here $19000000
+assign FB_BASE = (rtg_base[31:23] == 9'b0010_0111_0) ? {9'b0001_1001_0, rtg_base[22:0]} : rtg_base;
+`else
+assign FB_BASE = rtg_base;
+`endif
+
 fastchip fastchip
 (
 	.clk          (clk_114           ),
@@ -868,7 +893,7 @@ fastchip fastchip
 	.rtg_hsize    (FB_WIDTH          ),
 	.rtg_vsize    (FB_HEIGHT         ),
 	.rtg_format   (FB_FORMAT         ),
-	.rtg_base     (FB_BASE           ),
+	.rtg_base     (rtg_base          ),
 	.rtg_stride   (FB_STRIDE         ),
 	.rtg_pal_clk  (FB_PAL_CLK        ),
 	.rtg_pal_dw   (FB_PAL_DOUT       ),
@@ -1044,6 +1069,13 @@ minimig minimig
 	._cpu_lds     (chip_lds         ), // M68K lower data strobe
 	.cpu_r_w      (chip_rw          ), // M68K read / write
 	.cpu_long     (chip_long        ),
+	._cpu_pk_uds  (chip_pk_uds      ),
+	._cpu_pk_lds  (chip_pk_lds      ),
+`ifdef MISTER_CHAMELEON96
+	.pk_dma(pk_dma), .pk_dma_we(pk_dma_we), .pk_dma_dsk(pk_dma_dsk), .pk_dma_addr(pk_dma_addr), .pk_dma_len(pk_dma_len), .pk_dma_data(pk_dma_data),
+	.pk_cpu(pk_cpu), .pk_cpu_rd(pk_cpu_rd), .pk_cpu_be(pk_cpu_be), .pk_cpu_long(pk_cpu_long), .slot_dma_we(slot_dma_we),
+	.rom_as(rom_as), .rom_sel(rom_sel), .rom_rd(rom_rd), .rom_wr_ok(rom_wr_ok), .rom_be(rom_be), .rom_addr(rom_addr), .rom_wdata(rom_wdata), .rom_nrdy(rom_nrdy),
+`endif
 	.chip32_en    (chip32_en        ),
 	.ram_long     (ram_long         ),
 	._cpu_dtack   (chip_dtack       ), // M68K data acknowledge
@@ -1096,11 +1128,7 @@ minimig minimig
 	.kbd_mouse_type (kbd_mouse_type ), // type of data
 	.kms_level    (kbd_mouse_level  ),
 	.pwr_led      (pwr_led          ), // power led
-`ifdef MISTER_CHAMELEON96
-	.fdd_led      (                 ),
-`else
 	.fdd_led      (LED_USER         ),
-`endif
 	.hdd_led      (ide_c_led        ),
 	.rtc          (RTC              ),
 
@@ -1108,11 +1136,7 @@ minimig minimig
 	.IO_UIO       (io_uio           ),
 	.IO_FPGA      (io_fpga          ),
 	.IO_STROBE    (io_strobe        ),
-`ifdef MISTER_CHAMELEON96
-	.IO_WAIT      (                 ),
-`else
 	.IO_WAIT      (io_wait          ),
-`endif
 	.IO_DIN       (io_din           ),
 	.IO_DOUT      (fpga_dout        ),
 
@@ -1229,9 +1253,7 @@ always @ (posedge clk_sys) begin
   led_dim <= |led_cnt[5:2];
 end
 
-`ifndef MISTER_CHAMELEON96
 assign LED_POWER[0] = pwr_led | ~led_dim;
-`endif
 
 assign FB_FORCE_BLANK = 0;
 
@@ -1262,76 +1284,11 @@ assign ce_pix = ce_out;
 wire [2:0] fx;
 wire       scandoubler = (fx || forced_scandoubler) & ~lace;
 wire [7:0] R,G,B;
-`ifdef MISTER_CHAMELEON96
-
-// PAL/NTSC switching and phase steps (rtl/ch96_pll_ctrl.sv)
-wire        ch96_dps_req, ch96_dps_up, ch96_dps_done, ch96_dps_err;
-wire        ch96_ntsc_mode;
-wire [15:0] ch96_switches, ch96_lock_losses;
-
-ch96_pll_ctrl ch96_pll_ctrl
-(
-	.clk(CLK_50M),
-	.ntsc(ntsc),
-	.locked(locked),
-	.req_tgl(ch96_dps_req),
-	.req_up(ch96_dps_up),
-	.done_tgl(ch96_dps_done),
-	.err(ch96_dps_err),
-	.cfg_waitrequest(cfg_waitrequest),
-	.cfg_write(cfg_write),
-	.cfg_address(cfg_address),
-	.cfg_data(cfg_data),
-	.ntsc_mode(ch96_ntsc_mode),
-	.switches(ch96_switches),
-	.lock_losses(ch96_lock_losses)
-);
-
-// bring-up screen shown while the Amiga is held in reset (rtl/ch96_diag.sv)
-wire       ch96_ce_pix, ch96_hs, ch96_vs, ch96_hbl, ch96_vbl;
-wire [7:0] ch96_r, ch96_g, ch96_b;
-
-ch96_diag #(.R(`CH96_R), .STEPS(8 * `CH96_CRAM)) ch96_diag
-(
-	.clk_50m(CLK_50M),
-	.clk_114(clk_114),
-	.clk_sys(clk_sys),
-	.clk_ram(clk_ram),
-	.clk_cap(clk_cap),
-	.ntsc_mode(ch96_ntsc_mode),
-	.switches(ch96_switches),
-	.lock_losses(ch96_lock_losses),
-	.dps_err(ch96_dps_err),
-	.dps_req_tgl(ch96_dps_req),
-	.dps_req_up(ch96_dps_up),
-	.dps_done_tgl(ch96_dps_done),
-	.ce_pix(ch96_ce_pix),
-	.r(ch96_r),
-	.g(ch96_g),
-	.b(ch96_b),
-	.hs(ch96_hs),
-	.vs(ch96_vs),
-	.hbl(ch96_hbl),
-	.vbl(ch96_vbl)
-);
-`endif
 
 video_mixer #(.LINE_LENGTH(2000), .HALF_DEPTH(0), .GAMMA(1)) video_mixer
 (
 	.*,
 	.hq2x(fx==1),
-`ifdef MISTER_CHAMELEON96
-	.ce_pix(ch96_hold ? ch96_ce_pix : ce_out),
-	.freeze_sync(),
-
-	.R(ch96_hold ? ch96_r : r),
-	.G(ch96_hold ? ch96_g : g),
-	.B(ch96_hold ? ch96_b : b),
-	.HSync(ch96_hold ? ch96_hs : ~hs),
-	.VSync(ch96_hold ? ch96_vs : ~vs),
-	.HBlank(ch96_hold ? ch96_hbl : ~hde),
-	.VBlank(ch96_hold ? ch96_vbl : ~vde),
-`else
 	.ce_pix(ce_out),
 	.freeze_sync(),
 
@@ -1342,7 +1299,6 @@ video_mixer #(.LINE_LENGTH(2000), .HALF_DEPTH(0), .GAMMA(1)) video_mixer
 	.VSync(~vs),
 	.HBlank(~hde),
 	.VBlank(~vde),
-`endif
 
 	.VGA_R(R),
 	.VGA_G(G),
@@ -1644,7 +1600,11 @@ wire aud_1200  = status[49];
 wire paula_pwm = status[50];
 
 wire [15:0] dsnd_l, dsnd_r;
+`ifdef MISTER_CHAMELEON96
+drive_sounds #(10'h066) drive_sounds   // $19800000, see rtl/ch96/README.md
+`else
 drive_sounds drive_sounds
+`endif
 (
 	.clk(clk_114),
 	.rst(reset_d),

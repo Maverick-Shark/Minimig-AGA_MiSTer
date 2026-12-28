@@ -45,6 +45,8 @@ module cpu_wrapper
 	output reg        chip_as,
 	output reg        chip_uds,
 	output reg        chip_lds,
+	output            chip_pk_uds,   // ch96 look-ahead: byte lanes of the access, valid from chip_as on
+	output            chip_pk_lds,
 	output reg        chip_rw,
 	input             chip_dtack,
 	input       [2:0] chip_ipl,
@@ -113,6 +115,11 @@ assign dcache_sw_en = 1'b1;
 wire        ec020      = (cpucfg[1:0] == 2'b11) & cpucfg[2];
 wire        ec030      = (cpucfg[1:0] == 2'b10) & cpucfg[2];
 wire        z3cpu      = cpucfg[1] & ~ec020;
+`ifdef MISTER_CHAMELEON96
+wire        ic_cpu     = cpucfg[1];     // no turbo chip RAM: 68020 Max and 68030 use the instruction cache too
+`else
+wire        ic_cpu     = ec020;
+`endif
 wire [31:0] cpu_addr_m = ec020 ? {8'd0, cpu_addr_p[23:0]} : cpu_addr_p;
 
 wire   ramsel_i     = cpu_req & ~sel_nmi_vector & (sel_zram | sel_chipram | sel_kickram | sel_dd | sel_rtg);
@@ -316,6 +323,9 @@ wire  [2:0] fc_o;
 wire        wr_o;
 wire        as_o;
 wire        uds_o;
+wire        pk_uds_o, pk_lds_o;
+assign chip_pk_uds = |cpucfg[1:0] ? c_uds : pk_uds_o;   // the TG68K side drives them together with AS
+assign chip_pk_lds = |cpucfg[1:0] ? c_lds : pk_lds_o;
 wire        lds_o;
 wire        reset_out_o;
 
@@ -334,6 +344,8 @@ fx68k cpu_inst_o
 	.ASn(as_o),
 	.LDSn(lds_o),
 	.UDSn(uds_o),
+	.pkUDSn(pk_uds_o),
+	.pkLDSn(pk_lds_o),
 	.DTACKn(ramsel ? ~ramready : chip_dtack),
 
 	.FC0(fc_o[0]),
@@ -367,9 +379,13 @@ always @(posedge clk) begin
 		ic_ena <= 0;
 	end
 	else if (~cpu_req) begin	// No mem access, so safe to switch chipram access mode
+`ifdef MISTER_CHAMELEON96
+		turbochip_d <= 0;       // chip RAM only through the chip bus
+`else
 		turbochip_d <= cachecfg[0] & cpucfg[1] & ~ec020;
+`endif
 		turbokick_d <= cachecfg[1] & cpucfg[1];
-		ic_ena <= cachecfg[0] & ec020;
+		ic_ena <= cachecfg[0] & ic_cpu;
 	end
 end
 
@@ -461,7 +477,7 @@ reg [15:0] r32_lo;
 reg [15:0] chip_dout2_p;
 always @(posedge clk) chip_dout2_p <= chip_dout2;
 
-wire        ifch = ic_ena & ~|cpustate_p & ~|cpu_addr_m[23:21];
+wire        ifch = ic_ena & ~|cpustate_p & ~|cpu_addr_m[31:21];
 reg  [16:0] ic_tag[64];
 reg  [31:0] ic_dat[64];
 reg  [63:0] ic_val;
@@ -503,8 +519,8 @@ always @(posedge clk) begin
 	ic_vq <= ic_val[cpu_addr_m[7:2]];
 	ic_qa <= cpu_addr_m[23:2];
 	ic_qv <= ~clkena_p_throttled & ~ic_we & ~ic_clr & ~ic_clre;
-	nf_v  <= ec020 & clkena_p_throttled & ~|cpustate_p & |cpu_addr_m[23:21];
-	nf_a  <= cpu_addr_m[23:2];
+	nf_v  <= ic_cpu & clkena_p_throttled & ~|cpustate_p & |cpu_addr_m[31:21];
+	nf_a  <= {cpu_addr_m[23] | (|cpu_addr_m[31:24]), cpu_addr_m[22:2]};   // never the tag of a chip RAM word
 	nf_s  <= fc_p[2];
 	if (~reset) ic_val <= 0;
 	else begin
@@ -809,7 +825,13 @@ always @(posedge clk) begin
 	old_uds <= chip_uds;
 
 	if (~reset | ~reset_out) begin
-		ac_memcard  <= (cpucfg[1] & ~ec020) ? fastramcfg : fastramcfg[2] ? 3'd3 : {1'b0, fastramcfg[1:0]};
+`ifdef MISTER_CHAMELEON96
+		// Zorro III: one 128 MB board is all that fits in the DDR3 window
+		ac_memcard  <= (cpucfg[1] & ~ec020) ? (fastramcfg[2] ? 3'b110 : fastramcfg) :
+`else
+		ac_memcard  <= (cpucfg[1] & ~ec020) ? fastramcfg :
+`endif
+		               fastramcfg[2] ? 3'd3 : {1'b0, fastramcfg[1:0]};
 		ac_toccata  <= cdtv_mode ? 1'b0 : 1'b1;
 		ac_a2065    <= 1;
 		ac_cdtv     <= cdtv_mode;

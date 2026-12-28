@@ -16,6 +16,7 @@ module agnus_blitter_adrgen
 	output	sign_out,				// sign output (used for line mode)
 	input	[15:0] data_in,			// bus data in
 	input	[8:1] reg_address_in,	// register address input
+	output	[20:1] pk_address,		// ch96 look-ahead: pointer `ptrsel` after the next clk7_en (no DMA in this half slot)
 	output	[20:1] address_out		// generated address out
 );
 
@@ -82,6 +83,12 @@ assign bltptl_out = bltptl[bltptr_sel];
 assign bltptr_out = {bltpth_out, bltptl_out};	
 	
 assign address_out = bltptr_out;
+
+// all pointer registers are at $048..$056; bit 1 selects the low word
+wire pk_wrpt = (reg_address_in[8:4]==5'h04 && reg_address_in[3] || reg_address_in[8:3]==6'h0A) &&
+               {reg_address_in[4],reg_address_in[2]}==ptrsel;
+assign pk_address[20:16] = (pk_wrpt && !reg_address_in[1]) ? data_in[4:0]  : bltpth[ptrsel];
+assign pk_address[15:1]  = (pk_wrpt &&  reg_address_in[1]) ? data_in[15:1] : bltptl[ptrsel];
     
 //--------------------------------------------------------------------------------------
 

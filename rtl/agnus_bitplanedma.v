@@ -39,6 +39,9 @@ module agnus_bitplanedma (
   input  wire [ 11-1:0] vpos,             // vertical position counter
   input  wire [  9-1:0] hpos,             // agnus internal horizontal position counter (advanced by 4 CCK)
   output reg            hde,              // video data enable (horizontal)
+  output wire           pk_dma,           // ch96 look-ahead: the next slot, valid while hpos[0]=0
+  output wire [ 21-1:1] pk_address,
+  output wire [  2-1:0] pk_fmode,
   output wire           dma,              // true if bitplane dma engine uses it's cycle
   input  wire [  9-1:1] reg_address_in,   // register address inputs
   output reg  [  9-1:1] reg_address_out,  // register address outputs
@@ -489,6 +492,23 @@ always @ (*) begin
   else // lores+fmode3, up to 8 bpls, 24 free cycles (8+8f+8f+8f)
     plane = {ddfseq[4],ddfseq[3],~ddfseq[0],~ddfseq[1],~ddfseq[2]};
 end
+
+// ch96 look-ahead: plane number with an FMODE write still in flight, and the plane pointer
+// with the pending pointer write that is flushed at the end of this half slot
+wire [1:0] pk_f  = (aga && (reg_address_in[8:1] == FMODE_REG[8:1])) ? data_in[1:0] : fmode[1:0];
+wire       pk_f0 = (pk_f == 2'b00), pk_f3 = (pk_f == 2'b11), pk_f12 = pk_f[1] ^ pk_f[0];
+reg  [4:0] pk_plane;
+always @ (*) begin
+  if (shres && pk_f0)                                                       pk_plane = {4'b0000,~ddfseq[0]};
+  else if ((hires && pk_f0) || (shres && pk_f12))                           pk_plane = {3'b000,~ddfseq[0],~ddfseq[1]};
+  else if ((!shres && !hires && pk_f0) || (hires && pk_f12) || (shres && pk_f3)) pk_plane = {2'b00,~ddfseq[0],~ddfseq[1],~ddfseq[2]};
+  else if ((!shres && !hires && pk_f12) || (hires && pk_f3))                pk_plane = {1'b0,ddfseq[3],~ddfseq[0],~ddfseq[1],~ddfseq[2]};
+  else                                                                      pk_plane = {ddfseq[4],ddfseq[3],~ddfseq[0],~ddfseq[1],~ddfseq[2]};
+end
+assign pk_fmode = pk_f;
+assign pk_dma   = ddfrun && dmaena_delayed[1] && (pk_plane < {1'b0,bpu[3:0]});
+assign pk_address[20:16] = (wpend_h && wsel_h == pk_plane[2:0]) ? wdat_h : bplpth[pk_plane[2:0]];
+assign pk_address[15:1]  = (wpend_l && wsel_l == pk_plane[2:0]) ? wdat_l : bplptl[pk_plane[2:0]];
 
 // generate dma signal
 // for a dma to happen plane must be less than BPU, dma must be enabled and data fetch must be true

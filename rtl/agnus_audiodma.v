@@ -45,7 +45,10 @@ module agnus_audiodma
   input  wire [  9-1:1] reg_address_in,   // register address inputs
   output reg  [  9-1:1] reg_address_out,  // register address outputs
   input  wire [ 16-1:0] data_in,          // bus data in
-  output wire [ 21-1:1] address_out       // chip address out
+  output wire [ 21-1:1] address_out,      // chip address out
+  input  wire [  9-1:1] pk_hpos,          // ch96 look-ahead: the next slot, valid while hpos[0]=0
+  output reg            pk_dma,
+  output wire [ 21-1:1] pk_address
 );
 
 
@@ -105,6 +108,17 @@ always @ (*) begin
 end
 
 // dma cycle request
+always @ (*) begin
+  case (pk_hpos)
+    8'b0001_0010 : pk_dma = audio_dmal[0];
+    8'b0001_0100 : pk_dma = audio_dmal[1];
+    8'b0001_0110 : pk_dma = audio_dmal[2];
+    8'b0001_1000 : pk_dma = audio_dmal[3];
+    default      : pk_dma = 0;
+  endcase
+end
+assign pk_address = audpt[pk_hpos[3:2] - 2'd1];
+
 assign dma = dmal;
 
 // channel dmas encoding
