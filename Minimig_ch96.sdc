@@ -94,7 +94,7 @@ set_max_skew  -from_clock [get_clocks psram_sio] -to [get_registers {*|psram:*|p
 set cpu_read_in [get_registers {*|chipram_ch96:bridge|early_*}]
 set_multicycle_path -setup -end 2 -from $clk_28 -to $cpu_read_in
 set_multicycle_path -hold  -end 1 -from $clk_28 -to $cpu_read_in
-set bridge_in [get_registers {*|chipram_ch96:bridge|pend *|chipram_ch96:bridge|p_* *|chipram_ch96:bridge|m_* *|chipram_ch96:bridge|dsk_wr}]
+set bridge_in [get_registers {*|chipram_ch96:bridge|cpu_bus *|chipram_ch96:bridge|p_* *|chipram_ch96:bridge|m_* *|chipram_ch96:bridge|dsk_wr}]
 set_multicycle_path -setup -end 5 -from $clk_28 -to $bridge_in
 set_multicycle_path -hold  -end 4 -from $clk_28 -to $bridge_in
 
@@ -153,7 +153,7 @@ set_multicycle_path -from $clk_114 -to {*|ascal|*} -hold 1
 if {[string equal "quartus_fit" $::TimeQuestInfo(nameofexecutable)]} {
 	set_clock_uncertainty -add -setup -from $clk_114 -to $clk_114 0.9
 	set_clock_uncertainty -add -setup -from $clk_28  -to $clk_114 0.9
-	set_clock_uncertainty -add -setup -from $clk_ram -to $clk_ram 0.2
+	set_clock_uncertainty -add -setup -from $clk_ram -to $clk_ram 0.55
 	set_clock_uncertainty -add -setup -from $clk_114 -to $clk_28 0.55
-	set_clock_uncertainty -add -setup -from $clk_28 -to $clk_28 0.5
+	set_clock_uncertainty -add -setup -from $clk_28 -to $clk_28 1.0
 }

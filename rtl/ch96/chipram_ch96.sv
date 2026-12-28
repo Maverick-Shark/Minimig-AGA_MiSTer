@@ -66,15 +66,19 @@ module chipram_ch96 (
 	// sampling point off the Agnus look-ahead and write-data paths.
 	reg        early_rd = 1'b0, early_long = 1'b0;
 	reg [22:1] early_addr = 22'd0;
-	reg        pend = 1'b0, p_rd = 1'b0, a_cpu = 1'b0;
+	reg        p_wr = 1'b0, p_rd = 1'b0, a_cpu = 1'b0;
+	// Keep the address mux off the read strobe's high-fanout path.
+	// The slot phase selects the bus independently of the read grant.
+	reg        cpu_bus = 1'b0;
 	reg [22:0] p_addr = 23'd0;
 	reg  [1:0] p_len = 2'd0;
 	reg  [1:0] a_off = 2'd0, a_len = 2'd0;
-	wire       take = (pend | early_rd) & m_ready;
-	assign m_rd = take & (early_rd | p_rd);
-	assign m_we = take & ~early_rd & ~p_rd;
-	assign m_addr = early_rd ? {1'b0, early_addr} : p_addr;
-	assign m_len = early_rd ? {1'b0, early_long} : p_len;
+	wire       pending = early_rd | p_rd | p_wr;
+	wire       take = pending & m_ready;
+	assign m_rd = (early_rd | p_rd) & m_ready;
+	assign m_we = p_wr & m_ready;
+	assign m_addr = cpu_bus ? {1'b0, early_addr} : p_addr;
+	assign m_len = cpu_bus ? {1'b0, early_long} : p_len;
 
 	reg dsk_wr = 1'b0;
 	wire s_dma = (cnt == 6'd25) & pk_dma & ~(pk_dma_dsk & pk_dma_we);
@@ -85,27 +89,30 @@ module chipram_ch96 (
 		if (cnt == 6'd25) dsk_wr <= pk_dma & pk_dma_dsk & pk_dma_we;
 		if (take) begin
 			early_rd <= 1'b0;
-			pend <= 1'b0;
+			p_rd <= 1'b0;
+			p_wr <= 1'b0;
 			if (m_rd) begin
 				a_off <= m_addr[1:0];
 				a_len <= m_len;
-				a_cpu <= early_rd;
+				a_cpu <= cpu_bus;
 			end
 		end
 		// Agnus and the CPU cannot own the same slot. A CPU read has
 		// no write data or byte strobes to wait for.
 		if (cnt == 6'd2) begin
+			if (~pending | take) cpu_bus <= 1'b1;
 			early_addr <= ram_address;
 			early_long <= pk_cpu_long;
 			early_rd <= pk_cpu & pk_cpu_rd;
-			if ((pend | early_rd) & ~take & pk_cpu & pk_cpu_rd) overrun <= 1'b1;
+			if (pending & ~take & pk_cpu & pk_cpu_rd) overrun <= 1'b1;
 		end
 		if (s_dma | s_dsk | s_cpu) begin
-			pend <= 1'b1;
-			if ((pend | early_rd) & ~take) overrun <= 1'b1;
+			cpu_bus <= 1'b0;
+			if (pending & ~take) overrun <= 1'b1;
 		end
 		if (s_dma) begin
 			p_rd   <= ~pk_dma_we;
+			p_wr   <= pk_dma_we;
 			p_len  <= pk_dma_we ? 2'd0 : pk_dma_len;
 			p_addr <= {1'b0, pk_dma_addr};
 			m_be   <= 2'b11;
@@ -113,13 +120,15 @@ module chipram_ch96 (
 		end
 		if (s_dsk | s_cpu) begin
 			p_rd   <= 1'b0;
+			p_wr   <= 1'b1;
 			p_len  <= (s_cpu & pk_cpu_long) ? 2'd1 : 2'd0;
 			p_addr <= {1'b0, ram_address};
 			m_be   <= s_cpu ? pk_cpu_be : 2'b11;
 			m_din  <= {ram_data, ram_data2};
 		end
 		if (rst) begin
-			pend <= 1'b0;
+			p_rd <= 1'b0;
+			p_wr <= 1'b0;
 			early_rd <= 1'b0;
 			overrun <= 1'b0;
 			dsk_wr <= 1'b0;
