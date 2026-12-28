@@ -49,7 +49,18 @@
         if (!z2 || dut.PAULA1.pf1._sel[0]) $fatal(1,"expected Z2 and DF0 selected");
         @(negedge clk28); io_disk=1;
         repeat(3) send_word(0);
-        for (integer j=0; j<544; j=j+1) send_word(sector[j]);
+        for (integer j=0; j<544; j=j+1) begin
+            // Pause the host until the FIFO drains. Paula must keep the
+            // request pending without issuing extra DMA writes or DSKBLK.
+            if ($test$plusargs("starve") && (j==128 || j==384)) begin
+                wait(dut.PAULA1.pf1.fifo_empty);
+                repeat(4000) @(negedge clk28);
+                if (ndk != j || !dut.PAULA1.pf1.dmaen || dut.PAULA1.pf1.blckint)
+                    $fatal(1,"paused at %0d words, DMA wrote %0d",j,ndk);
+                $display("Paula waiting for host at word %0d",j);
+            end
+            send_word(sector[j]);
+        end
         io_disk=0;
         wait(mem[22'h18000] == 16'h600d);
         repeat (100) @(negedge clk28);

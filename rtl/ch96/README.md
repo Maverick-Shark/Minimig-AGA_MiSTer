@@ -43,6 +43,67 @@ current 8 MiB page. The ROM cache never reads the next line across the RTG bound
 The Amiga driver may still supply a DE10 address at `27000000`. Scanout and the blitter
 use `19000000` plus the 23-bit offset.
 
+## HDF and ADF reads
+
+The ARM runs Main under Linux. Main opens the image on the backing filesystem.
+Linux can cache file pages in its own DDR3L region below `10000000`. Neither
+image has a fixed physical address. Fast RAM holds any buffers and programs
+the guest allocates there. No part of the Fast RAM window is reserved for disks.
+
+| Fast RAM setting | Amiga byte addresses | Physical DDR3L byte addresses |
+| --- | --- | --- |
+| 4 MiB | `00200000–005FFFFF` | `18000000–183FFFFF` |
+| 8 MiB | `00200000–009FFFFF` | `18000000–187FFFFF` |
+
+- **HDF**. [Main's IDE code](https://github.com/teiram/Main_MiSTer_ch96/blob/d98ab96b1fff8da4b526ae099d48f5d1a0ad0b52/ide.cpp#L803-L888)
+  reads up to 32 sectors into a 16 KiB Linux buffer per IDE channel.
+  The selected [Gayle](../gayle.v) interface has a separate
+  [16 KiB FPGA buffer per channel](../ide.v#L242-L310). For fast reads,
+  Main sets DRQ before sending the payload. If the CPU catches up, Gayle
+  holds the data access until the next pair of 16-bit words is available.
+  The 68k reads the IDE data register at `DA2000` and the driver selects
+  the destination. The Fast-IDE menu option changes the bus route. Both
+  routes advertise fast transfers to Main.
+- **ADF**. [Main's floppy code](https://github.com/teiram/Main_MiSTer_ch96/blob/d98ab96b1fff8da4b526ae099d48f5d1a0ad0b52/support/minimig/minimig_fdd.cpp#L200-L341)
+  reads a 512-byte sector and sends 544 MFM words to
+  [Paula's 4 KiB FPGA FIFO](../paula_floppy_fifo.v). An empty FIFO
+  suspends read DMA. Agnus writes the words to Chip RAM in PSRAM at
+  the address specified by DSKPT. The guest can later copy data into
+  Fast RAM. The DDR3L buffer at `19800000` holds drive sound samples only.
+
+[Main polls the floppy before the two IDE channels](https://github.com/teiram/Main_MiSTer_ch96/blob/d98ab96b1fff8da4b526ae099d48f5d1a0ad0b52/support/minimig/minimig.cpp#L125-L145).
+A filesystem read can delay either service. AmigaOS alert `80000004` reports
+an illegal instruction. The prompt to wait for disk activity before rebooting
+does not measure I/O latency. Reproducing the alert requires more than a
+successful sector transfer.
+
+### Incomplete reads in Main
+
+At Main revision `d98ab96`, a short file read can leave bytes from a previous
+read in the IDE buffer. The floppy path can even compute a valid MFM checksum
+over stale bytes. This was reproduced by requesting two sectors from a file containing
+only one complete sector and 100 additional bytes.
+Slow delivery of a complete sector did not reproduce that failure.
+
+The optional [Main patch](host/minimig-short-reads.patch) reports a failed
+Minimig IDE block as an ATA uncorrectable read error and skips encoding a
+short floppy sector. Main retries the same floppy sector on a subsequent
+request. Persistent read failures still require repairing or replacing the
+image or storage. This patch changes the ARM executable separately from
+the FPGA build. The cause of the reported AddDataTypes crash remains open.
+
+The following test compiles the patched Main file I/O, IDE and MFM code on Linux
+in a temporary directory. It uses synthetic files and stubs the board I/O.
+Pass a clone containing the specified commit. The test leaves the clone intact.
+
+```sh
+bash rtl/ch96/host/run_reads.sh /path/to/Main_MiSTer_ch96
+```
+
+To build Main with the change, apply the patch in a clean Chameleon96 Main
+checkout at `d98ab96` using `git apply /path/to/minimig-short-reads.patch`,
+then use that project's Chameleon96 ARM build procedure.
+
 ## Chipset timing
 
 The PSRAM pair takes 20 or 21 clocks at about 142 MHz to return the first word.
@@ -105,12 +166,22 @@ for d in 6.5 8.5; do
 done
 PLUS="+rom +upload" CASES="2:4 3:4" bash rtl/ch96/sim/full/run_chipram.sh 16000
 ADF=1 PLUS="+pad=8.5" bash rtl/ch96/sim/full/run_chipram.sh 58000
+ADF=1 PLUS="+pad=8.5 +starve" bash rtl/ch96/sim/full/run_chipram.sh 58000
 ```
 
 The standalone Fast RAM program uses the TG68K, CPU wrapper, AutoConfig and DDR
-controller. It checks longword and byte accesses, requests a synthetic sector from
-the Gayle IDE interface and copies it into the last 512 bytes of the board. It
-compares every word before jumping into Fast RAM to report completion.
+controller. It checks longword and byte accesses, copies synthetic sectors
+from Gayle into the top of Fast RAM and runs code delivered by the transfer.
+The bench also compares every word directly in DDR3L. It exercises word and
+longword PIO, delayed data after DRQ, variable DDR waitrequest and two
+consecutive 16 KiB blocks. The waits counter measures only selected IDE reads
+held by Gayle, in simulated 28 MHz clock cycles.
+
+In one 68EC030 simulation with 4 MiB, longword PIO and 44 extra clocks between
+host words, the CPU waited 10,823 clocks. The whole program took 528 µs.
+Announcing DRQ after filling the buffer removed the IDE data waits and raised
+the total time to 573 µs. The second case spends longer polling for DRQ.
+These are synthetic delays, independent of SD card speed.
 
 By default the chipset test uses a fixed-latency fast port, generates synthetic DMA
 requests and checks PSRAM against the original chip bus timing. The ROM upload
@@ -122,6 +193,9 @@ one generated 512-byte Amiga sector encoded as 544 MFM words. The CPU copies the
 sector from Chip RAM to the end of the Fast RAM board and compares it. The bench
 also checks the stored words directly in both PSRAM models and DDR3L. It runs the
 68020 Max and 68EC030 with 4 and 8 MiB using the Amiga menu configuration bytes.
+With `+starve` the host lets the FIFO drain twice and waits a further
+4,000 clocks each time. The test checks that DMA remains pending, no extra words
+are written and the transfer resumes at the correct offset.
 These are functional simulations. They do not run Kickstart, AmigaOS or Main.
 
 The pad delays are assumptions. At the template model's 0.3 ns SIO delay relative

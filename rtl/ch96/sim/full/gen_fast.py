@@ -29,23 +29,27 @@ for a in addr[::-1] + addr:
 for lane in range(4):
     rom += [0x13fc, 0x51+lane] + longword(last-4+lane)
 rom += [0x2039] + longword(last-4) + [0x0c80, 0x5152, 0x5354, 0x6702, 0x60fe]
-# Issue a one-sector IDE read, poll DRQ, and copy 256 words from Gayle to
-# the last 512 bytes of the board using MOVE.W $DA2000,(A0)+ and DBRA.
-for reg, val in [(0x18, 0xe0), (8, 1), (12, 0), (16, 0), (20, 0), (28, 0x20)]:
+# READ SECTORS, or READ MULTIPLE with two maximum-size blocks. Poll
+# DRQ for each block and copy with MOVE.W or MOVE.L $DA2000,(A0)+.
+multi = "--multi" in sys.argv
+wide = "--long" in sys.argv
+blocks, sectors = (2, 32) if multi else (1, 1)
+words = blocks * sectors * 256
+start = last - words * 2
+cmd = 0xc4 if multi else 0x20
+for reg, val in [(0x18, 0xe0), (8, blocks*sectors), (12, 0), (16, 0), (20, 0), (28, cmd)]:
     rom += [0x13fc, val, 0x00da, 0x2000+reg]
-rom += [0x0839, 3, 0xda, 0x201c, 0x67f6]
-rom += [0x207c] + longword(last-512) + [0x303c, 255]
-rom += [0x30f9, 0xda, 0x2000, 0x51c8, 0xfff8]
-# Compare the RDSK header and all 254 subsequent words.
-rom += [0x207c] + longword(last-512)
+rom += [0x207c] + longword(start)
+for _ in range(blocks):
+    rom += [0x0839, 3, 0xda, 0x201c, 0x67f6]
+    rom += [0x303c, sectors * (128 if wide else 256) - 1]
+    rom += [0x20f9 if wide else 0x30f9, 0xda, 0x2000, 0x51c8, 0xfff8]
+# Compare RDSK and the incrementing pattern, then jump to the last
+# five words of the transfer. Only this routine can signal completion.
+rom += [0x207c] + longword(start)
 rom += [0x2018, 0x0c80, 0x5244, 0x534b, 0x6702, 0x60fe]
-rom += [0x303c, 253, 0x323c, 0x8102]
+rom += [0x303c, words-2-5-1, 0x323c, 0x8102]
 rom += [0xb258, 0x6702, 0x60fe, 0x5241, 0x51c8, 0xfff6]
-# Execute code from Fast RAM. A write to the testbench's completion port
-# can only be reached after all the comparisons have succeeded.
-code = [0x33fc, 0x600d, 0x0003, 0, 0x60fe]
-for i, w in enumerate(code):
-    rom += [0x33fc, w] + longword(0x201000 + i*2)
-rom += [0x4ef9, 0x0020, 0x1000]
+rom += [0x4ef9] + longword(last-10)
 assert len(rom) < 2048
 print(''.join(f'{w:04x}\n' for w in rom), end='')
