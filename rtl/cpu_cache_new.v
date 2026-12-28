@@ -33,7 +33,7 @@ module cpu_cache_new
   input             cpu_ir,         // cpu instruction read
   input             cpu_dr,         // cpu data read
   input      [15:0] cpu_dat_w,      // cpu write data
-  output reg [15:0] cpu_dat_r,      // cpu read data
+  output     [15:0] cpu_dat_r,      // cpu read data
   output reg        cpu_ack,        // cpu acknowledge
 
   // writebuffer
@@ -318,11 +318,28 @@ wire rd_i1 = cc_en  && itag1_match && itag1_valid;
 wire rd_d0 = cc_den && dtag0_match && dtag0_valid;
 wire rd_d1 = cc_den && dtag1_match && dtag1_valid;
 `endif
+reg [15:0] cpu_dat_q;
+`ifdef MISTER_CHAMELEON96
+// Keep one mux after the registers so a data tag match does not have
+// to traverse the instruction, data and stream-buffer priority chain.
+// Sample both choices with the ack. The data way is selected only on
+// a data hit without an instruction hit. A fill always uses cpu_dat_q.
+(* preserve *) reg [15:0] data_way_q;
+(* preserve *) reg use_data_way;
+wire [15:0] data_way = rd_d0 ? (long_rd ? ddram0_cpu_dat_lo : ddram0_cpu_dat_r) :
+                                (long_rd ? ddram1_cpu_dat_lo : ddram1_cpu_dat_r);
+wire [15:0] rd_dat    = rd_i0 ? idram0_cpu_dat_r :
+                        rd_i1 ? idram1_cpu_dat_r :
+                                (long_rd ? buf_word_lo : buf_word);
+assign cpu_dat_r = use_data_way ? data_way_q : cpu_dat_q;
+`else
+assign cpu_dat_r = cpu_dat_q;
 wire [15:0] rd_dat    = rd_i0 ? idram0_cpu_dat_r :
                         rd_i1 ? idram1_cpu_dat_r :
                         rd_d0 ? (long_rd ? ddram0_cpu_dat_lo : ddram0_cpu_dat_r) :
                         rd_d1 ? (long_rd ? ddram1_cpu_dat_lo : ddram1_cpu_dat_r) :
                                 (long_rd ? buf_word_lo : buf_word);
+`endif
 wire        wr_i2     = LINE_TAKE && cpu_long && ((itag0_match && itag0_valid) || (itag1_match && itag1_valid));
 wire [15:0] rd_dat_hi = rd_d0 ? ddram0_cpu_dat_r : rd_d1 ? ddram1_cpu_dat_r : buf_word;
 wire  [3:0] rd_tw_op  = rd_i0 ? TW_I0 : rd_i1 ? TW_I1 : rd_d0 ? TW_D0 : rd_d1 ? TW_D1 : dtag_lru ? TW_DF0 : TW_DF1;
@@ -434,7 +451,11 @@ always @ (posedge clk) begin
         tw_i   <= itram_cpu_dat_r;
         tw_d   <= dtram_cpu_dat_r;
         tw_tag <= cpu_adr_tag;
-        cpu_dat_r  <= rd_dat;
+        cpu_dat_q  <= rd_dat;
+`ifdef MISTER_CHAMELEON96
+        data_way_q <= data_way;
+        use_data_way <= d_hit && !i_hit;
+`endif
         cpu_dat_hi <= rd_dat_hi;
         tw_op      <= rd_tw_op;
         // on hit update LRU flag in tag memory
@@ -477,7 +498,10 @@ always @ (posedge clk) begin
         cpu_sm_adr <= cpu_adr[10:1]; 
         if (sdr_read_ack) begin
           // read data to cpu
-          cpu_dat_r <= sdr_dat_r;
+          cpu_dat_q <= sdr_dat_r;
+`ifdef MISTER_CHAMELEON96
+          use_data_way <= 1'b0;
+`endif
           cpu_ack <= 1'b1;
           if (cache_inhibit || (!cpu_ir && !cc_den)) begin
             fill_active  <= 1'b0;
