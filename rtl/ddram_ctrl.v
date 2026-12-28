@@ -525,7 +525,18 @@ endfunction
 wire       st0     = (state == 3'd0);
 wire       dw_sel  = st0 & ~dma_write_ack & dma_write_req & ~wr_first;
 wire       dr_sel  = st0 & ~dw_sel & ~dma_read_ack & dma_read_req & ~dma_read_in_flight & ~wr_first;
-wire       next_sel = st0 & ~dw_sel & ~dr_sel & ~cache_req & strm_on & ~sc_wait & ~sc_v & ~m2_req;
+`ifdef MISTER_CHAMELEON96
+// Translation is not linear across aperture boundaries. In particular a
+// descending miss at the first Z3 word must not start a two-beat burst in
+// the shared window. Register the boundary checks alongside cpu_up/cpu_dn.
+reg last_in_page;
+wire prefetch_up = ~ramshared && !last_in_page;
+wire stream_ok = nx_a[28:23] == sb_last[28:23];
+`else
+wire prefetch_up = ~ramshared;
+wire stream_ok = 1'b1;
+`endif
+wire       next_sel = stream_ok & st0 & ~dw_sel & ~dr_sel & ~cache_req & strm_on & ~sc_wait & ~sc_v & ~m2_req;
 wire       rd_1st  = cache_req & ~wq_line_r;
 wire       rd_sel0 = st0 & ~dw_sel & ~dr_sel & rd_1st;
 wire       wq_sel  = st0 & ~dw_sel & ~dr_sel & ~rd_sel0 & ~next_sel & (wq_n != 0);
@@ -540,7 +551,12 @@ always @(posedge sysclk) begin
 	sb_on_cpu     <= (sb_a == cpuAddr[28:3]);
 	cpu_up        <= cpuAddr[28:3] + 1'd1;
 	cpu_dn        <= cpuAddr[28:3] - 1'd1;
+`ifdef MISTER_CHAMELEON96
+	cpu_below_sb  <= (cpuAddr[28:3] == sb_last - 1'd1) && |cpuAddr[22:3];
+	last_in_page  <= &cpuAddr[22:3];
+`else
 	cpu_below_sb  <= (cpuAddr[28:3] == sb_last - 1'd1);
+`endif
 	cpu_up2       <= cpuAddr[28:3] + 2'd2;
 	cpu_dn2       <= cpuAddr[28:3] - 2'd2;
 end
@@ -574,7 +590,13 @@ always @ (posedge sysclk) begin
 		ram_we  <= 0;
 		ram_rd  <= 0;
 	end
-	if(~(ram_rd | ram_we) | ~ram_busy) ram_addr <= {3'b001, ra_next};
+	if(~(ram_rd | ram_we) | ~ram_busy)
+`ifdef MISTER_CHAMELEON96
+		// byte $10000000-$17FFFFFF Zorro III (27 = 1), $18000000 Zorro II, $18800000 Kickstart, $19000000 RTG, $19800000 shared
+		ram_addr <= {4'b0001, ~ra_next[27], ra_next[27] ? ra_next[26:25] : 2'b00, ra_next[27] ? ra_next[24:23] : (ra_next[24:23] & {2{ra_next[26]}}), ra_next[22:3]};
+`else
+		ram_addr <= {3'b001, ra_next};
+`endif
 
 	if(~reset_n) begin
 		state         <= 0;
@@ -646,7 +668,7 @@ always @ (posedge sysclk) begin
 							ddr_swap   <= 0;
 							e_take      = 1;
 							strm_on    <= 1;
-							if(~ram_busy && ~m2_req) begin
+							if(stream_ok && ~ram_busy && ~m2_req) begin
 								ram_be   <= 8'hFF;
 								ram_bcnt <= 8'd1;
 								ram_rd   <= 1;
@@ -669,8 +691,8 @@ always @ (posedge sysclk) begin
 									sb_up    <= 0;
 								end
 								else begin
-									ram_bcnt <= ramshared ? 8'd1 : 8'd2;
-									e_rs_w    = ~ramshared;
+									ram_bcnt <= prefetch_up ? 8'd2 : 8'd1;
+									e_rs_w    = prefetch_up;
 									sb_up    <= 1;
 								end
 								sb_last  <= cpuAddr[28:3];

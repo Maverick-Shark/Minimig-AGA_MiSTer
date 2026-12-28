@@ -178,7 +178,11 @@ reg [15:0] got;
 reg [63:0] got64;
 integer ack_count;
 localparam [28:1] CPU_WORD = 28'h03800000;
+`ifdef MISTER_CHAMELEON96
+localparam [28:0] DDR_WORD = 29'h03200000;
+`else
 localparam [28:0] DDR_WORD = 29'h04e00000;
+`endif
 
 initial begin
 	repeat (8) @(negedge clk);

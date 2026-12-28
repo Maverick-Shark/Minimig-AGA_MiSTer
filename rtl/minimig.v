@@ -158,6 +158,29 @@ module minimig
 	input 	     _cpu_lds,    // m68k lower data strobe
 	input 	     cpu_r_w,     // m68k read / write
 	input 	     cpu_long,
+
+	// ch96 look-ahead for the PSRAM bridge (rtl/ch96/chipram_ch96.sv, README.md)
+	input         _cpu_pk_uds,   // byte lanes of the CPU cycle, valid from _cpu_as on
+	input         _cpu_pk_lds,
+	output        pk_dma,        // valid while cck=0: Agnus will access memory in the next half slot
+	output        pk_dma_we,
+	output        pk_dma_dsk,    // disk DMA: write data only in the slot itself
+	output [22:1] pk_dma_addr,   // as ram_address
+	output  [1:0] pk_dma_len,    // words: 0 = 1, 1 = 2, 2 = 4
+	output [15:0] pk_dma_data,
+	output        pk_cpu,        // valid while cck=1: the CPU gets the next half slot, address and
+	output        pk_cpu_rd,     //   data already on ram_address / ram_data
+	output  [1:0] pk_cpu_be,
+	output        pk_cpu_long,
+	output        slot_dma_we,   // valid while cck=1: Agnus writes in this slot
+`ifdef MISTER_CHAMELEON96
+	// Kickstart and cartridge memory outside the chip RAM (rtl/ch96/rom_ch96.sv)
+	output        rom_as, rom_sel, rom_rd, rom_wr_ok,
+	output  [1:0] rom_be,
+	output [22:1] rom_addr,
+	output [15:0] rom_wdata,
+	input         rom_nrdy,
+`endif
 	output 	     chip32_en,
 	output 	     ram_long,
 	output 	     _cpu_dtack,  // m68k data acknowledge
@@ -531,6 +554,13 @@ wire        blit_nasty;
 //instantiate agnus
 agnus AGNUS1
 (
+	.pk_dbr(),
+	.pk_mem(pk_mem),
+	.pk_disk(pk_dma_dsk),
+	.pk_we(pk_dma_we),
+	.pk_address(pk_agnus),
+	.pk_len(pk_dma_len),
+	.pk_data(pk_dma_data),
 	.clk(clk),
 	.clk7_en(clk7_en),
 	.cck(cck),
@@ -785,8 +815,28 @@ assign chip32_en = cpucfg[1] & (chipset_config[4] | (chipset_config[3] & ~cpucfg
 assign ram_long  = cpu_long_en & ~dbr & |bank[3:0];
 
 //instantiate cpu bridge
+wire        pk_mem, pk_go, bus_cyc, bus_rd, bus_cyc_l, sel_cart_pk;
+wire [20:1] pk_agnus;
+// the bank mapping of a DMA access (gary, bankmapper and sram_bridge with dbr = 1)
+wire  [1:0] pk_bk = memory_config[1:0]==2'd0 ? 2'd0 : memory_config[1:0]==2'd1 ? {1'b0, pk_agnus[19]} :
+                    (memory_config[1:0]==2'd2 && &pk_agnus[20:19]) ? 2'd0 : pk_agnus[20:19];
+assign pk_dma      = pk_mem;
+assign pk_dma_addr = {2'b00, pk_bk, pk_agnus[18:1]};
+assign pk_cpu      = pk_go & |bank[5:4];
+assign slot_dma_we = dbr & dbwe;
+
 minimig_m68k_bridge CPU1 
 (
+	._pk_uds(_cpu_pk_uds),
+	._pk_lds(_cpu_pk_lds),
+	.pk_go(pk_go),
+	.pk_rd(pk_cpu_rd),
+	.pk_uds(pk_cpu_be[1]),
+	.pk_lds(pk_cpu_be[0]),
+	.pk_long(pk_cpu_long),
+	.cyc(bus_cyc),
+	.cyc_rd(bus_rd),
+	.cyc_l(bus_cyc_l),
 	.clk(clk),
 	.clk7_en(clk7_en),
 	.clk7n_en(clk7n_en),
@@ -798,7 +848,11 @@ minimig_m68k_bridge CPU1
 	.dbr(dbr),
 	.dbs(dbs),
 	.xbs(xbs),
+`ifdef MISTER_CHAMELEON96
+	.nrdy((gayle_nrdy & rd_cyc) | a2065_nrdy | rom_nrdy),
+`else
 	.nrdy((gayle_nrdy & rd_cyc) | a2065_nrdy),
+`endif
 	.bls(bls),
 	.blit_nasty(blit_nasty),
 	.memory_config(memory_config[3:0]),
@@ -829,6 +883,29 @@ minimig_m68k_bridge CPU1
 	.host_rdat (host_rdat),
 	.host_ack (host_ack)
 );
+
+`ifdef MISTER_CHAMELEON96
+// ROM decode as in gary / bankmapper / sram_bridge with dbr = 0, for the whole bus cycle
+wire [23:1] rom_a;
+wire        rom_k, rom_k1, rom_km;
+gary GARY_ROM
+(
+	.cpu_address_in(cpu_address_out), .dma_address_in(20'd0), .ram_address_out(rom_a),
+	.cpu_data_out(16'd0), .cpu_data_in(), .custom_data_out(16'd0), .custom_data_in(), .ram_data_out(16'd0), .ram_data_in(),
+	.a1k(chipset_config[2]), .bootrom(bootrom), .clk(clk), .reset(reset),
+	.cpu_rd(bus_rd), .cpu_hwr(cpu_hwr), .cpu_lwr(cpu_lwr), .cpu_hlt(cpuhlt), .ovl(ovl), .dbr(1'b0), .dbwe(1'b0), .dbs(), .xbs(),
+	.memory_config(memory_config[3:0]), .ecs(|chipset_config[4:3]), .hdc_ena(1'b0), .a2065_ena(1'b0), .a2065_base(8'd0), .toccata_ena(1'b0), .toccata_base(8'd0),
+	.cdtv_base(cdtv_base), .cdtv_mode(chipset_config[5]), .ar_on(ar_on),
+	.sel_kick(rom_k), .sel_kick1mb(rom_k1), .sel_kick256kmirror(rom_km)
+);
+assign rom_as    = bus_cyc;
+assign rom_sel   = rom_k | rom_k1 | rom_km | sel_cart_pk;
+assign rom_rd    = bus_rd;
+assign rom_wr_ok = bus_cyc_l;
+assign rom_be    = pk_cpu_be;
+assign rom_addr  = {rom_km ? 5'b11111 : rom_k ? {4'b1111, rom_a[18]} : rom_a[22:18], rom_a[17:1]};
+assign rom_wdata = cpu_data_out;
+`endif
 
 //instantiate RAM banks mapper
 minimig_bankmapper BMAP1
@@ -895,6 +972,8 @@ cart CART1
   .ar_vsel(ar_vsel),
   .ar_vadr(ar_vadr),
   .int7(int7),
+  .pk_rd(bus_rd),
+  .sel_cart_pk(sel_cart_pk),
   .sel_cart(sel_cart),
   .ovr(ovr),
   .cpuhlt(cpuhlt)

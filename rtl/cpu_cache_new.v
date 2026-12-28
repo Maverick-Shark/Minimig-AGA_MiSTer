@@ -291,10 +291,27 @@ assign cpu_adr_blk = cpu_adr[2:1];    // cache block address (inside cache row),
 assign cpu_adr_idx = cpu_adr[10:3];   // cache row address, 8 bits
 assign cpu_adr_tag = cpu_adr[28:11];  // tag, 18 bits
 
+`ifdef MISTER_CHAMELEON96
+// The same four hits in two levels of 6-input LUTs. Address bit 28 is left out: there is no second Zorro III
+// board, so it only tells Zorro II RAM (27..23 = 0) from chip RAM, which never comes through this cache here.
+function [5:0] hit6(input [16:0] a, input [16:0] t, input v, input en);
+	hit6 = {a[16:14] == t[16:14], a[13:11] == t[13:11], a[10:8] == t[10:8], a[7:5] == t[7:5], a[4:2] == t[4:2],
+	        (a[1:0] == t[1:0]) && v && en};
+endfunction
+(* keep *) wire [5:0] h_i0 = hit6(cpu_adr_tag[16:0], itram_cpu_dat_r[16:0],  itram_cpu_dat_r[38], cc_en);
+(* keep *) wire [5:0] h_i1 = hit6(cpu_adr_tag[16:0], itram_cpu_dat_r[34:18], itram_cpu_dat_r[37], cc_en);
+(* keep *) wire [5:0] h_d0 = hit6(cpu_adr_tag[16:0], dtram_cpu_dat_r[16:0],  dtram_cpu_dat_r[38], cc_den);
+(* keep *) wire [5:0] h_d1 = hit6(cpu_adr_tag[16:0], dtram_cpu_dat_r[34:18], dtram_cpu_dat_r[37], cc_den);
+wire rd_i0 = &h_i0;
+wire rd_i1 = &h_i1;
+wire rd_d0 = &h_d0;
+wire rd_d1 = &h_d1;
+`else
 wire rd_i0 = cc_en  && itag0_match && itag0_valid;
 wire rd_i1 = cc_en  && itag1_match && itag1_valid;
 wire rd_d0 = cc_den && dtag0_match && dtag0_valid;
 wire rd_d1 = cc_den && dtag1_match && dtag1_valid;
+`endif
 wire [15:0] rd_dat    = rd_i0 ? idram0_cpu_dat_r :
                         rd_i1 ? idram1_cpu_dat_r :
                         rd_d0 ? (long_rd ? ddram0_cpu_dat_lo : ddram0_cpu_dat_r) :
