@@ -51,3 +51,7 @@ if {$errors} {
     qexit -error
 }
 post_message -type info "CH96: checked $seen(Setup) setup and $seen(Hold) hold results"
+
+# Quartus 17 runs only the last POST_FLOW_SCRIPT_FILE assignment.
+# Keep the template's pad placement and capture-skew check in the flow.
+source [file join template sys psram psram_place_check.tcl]
