@@ -151,7 +151,7 @@ set_multicycle_path -from $clk_114 -to {*|ascal|*} -setup 2
 set_multicycle_path -from $clk_114 -to {*|ascal|*} -hold 1
 
 if {[string equal "quartus_fit" $::TimeQuestInfo(nameofexecutable)]} {
-	set_clock_uncertainty -add -setup -from $clk_114 -to $clk_114 1.0
+	set_clock_uncertainty -add -setup -from $clk_114 -to $clk_114 1.25
 	set_clock_uncertainty -add -hold -from $clk_114 -to $clk_114 0.050
 	set_clock_uncertainty -add -hold -from $clk_28 -to $clk_114 0.050
 	set_clock_uncertainty -add -setup -from $clk_28  -to $clk_114 0.9
