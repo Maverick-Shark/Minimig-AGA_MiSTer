@@ -89,10 +89,12 @@ set_max_delay -from [get_clocks psram_sio] -to [get_registers {*|psram:*|pp[*] *
 set_min_delay -from [get_clocks psram_sio] -to [get_registers {*|psram:*|pp[*] *|psram:*|pn[*]}] -100
 set_max_skew  -from_clock [get_clocks psram_sio] -to [get_registers {*|psram:*|pp[*] *|psram:*|pn[*]}] 0.8
 
-# chipram_ch96 takes clk_28 signals only 5 clk_ram after the clk_28 edge that starts a half
-# slot (edges 25 and 5 of its counter); the simulation (rtl/ch96/sim/full) shows them final from
-# that edge on. Only cck is sampled at every clk_ram.
-set bridge_in [get_registers {*|chipram_ch96:bridge|pend *|chipram_ch96:bridge|p_rd *|chipram_ch96:bridge|p_cpu *|chipram_ch96:bridge|m_* *|chipram_ch96:bridge|dsk_wr}]
+# CPU reads sample at edge 2 of the half slot. DMA and writes sample
+# five clk_ram cycles after the corresponding clk_28 launch.
+set cpu_read_in [get_registers {*|chipram_ch96:bridge|early_*}]
+set_multicycle_path -setup -end 2 -from $clk_28 -to $cpu_read_in
+set_multicycle_path -hold  -end 1 -from $clk_28 -to $cpu_read_in
+set bridge_in [get_registers {*|chipram_ch96:bridge|pend *|chipram_ch96:bridge|p_* *|chipram_ch96:bridge|m_* *|chipram_ch96:bridge|dsk_wr}]
 set_multicycle_path -setup -end 5 -from $clk_28 -to $bridge_in
 set_multicycle_path -hold  -end 4 -from $clk_28 -to $bridge_in
 
@@ -102,8 +104,7 @@ set_multicycle_path -hold  -end 4 -from $clk_28 -to $bridge_in
 # sampling edges in the full simulation.
 set_false_path -from [get_registers {*|chipram_ch96:bridge|rdata*}] -to $bridge_in
 
-# Read data at C=3: 8 or more clk_ram before its use, except word 0 of a 4-word fetch from the last
-# word of its line (4 in simulation, 2 by calculation right after a 32-bit CPU access).
+# Even a rotated burst after a 32-bit CPU read at C=5 leaves two clocks.
 set_multicycle_path -setup -start 2 -from [get_registers {*|chipram_ch96:bridge|rdata*}] -to $clk_28
 set_multicycle_path -hold  -start 1 -from [get_registers {*|chipram_ch96:bridge|rdata*}] -to $clk_28
 

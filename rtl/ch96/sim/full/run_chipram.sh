@@ -15,7 +15,25 @@ verilator --binary --timing -O3 -j ${JOBS:-2} --output-split 20000 -Wno-fatal -W
 cd "$O"
 [ -n "$TAG" ] || for s in 1 2 3 4; do python3 -I "$H/gen_prog.py" $s $((s>2)) p$s.hex $CACR & done; wait
 [ -n "$BUILDONLY" ] && exit 0
-one() { objc${TAG}/vchip +prog=p$2.hex +ccks=$N +cpu=$1 +aga=$3 $PLUS $4 2>&1 | grep -v '^- \|MODEL: tHD'; }
-export -f one; export N TAG PLUS
-for c in ${CASES:-0:1 0:2 0:3 0:4 1:3 2:4 3:1 3:4}; do i=${c%:*}; p=${c#*:}; (one $i $p $((p>2)) +stock > s$TAG$i$p & one $i $p $((p>2)) > c$TAG$i$p; wait; echo "== cpu $i program $p"; cat c$TAG$i$p
-  [ "$(grep -o 'bus.*audio [0-9a-f]*' c$TAG$i$p)" = "$(grep -o 'bus.*audio [0-9a-f]*' s$TAG$i$p)" ] && echo " same bus, video and audio as on the stock memory" || echo " RESULT: FAIL, DIFFERENT RUN on the stock memory: $(grep -o "hash.*RESULT" s$TAG$i$p)") > k$TAG$i$p & done; wait; cat k$TAG??
+one() {
+    local cpu=$1 prog=$2 aga=$3 mode=$4 log=$5
+    objc${TAG}/vchip +prog=p$prog.hex +ccks=$N +cpu=$cpu +aga=$aga $PLUS $mode > "$log.raw" 2>&1
+    grep -v '^- \|MODEL: tHD' "$log.raw" > "$log"
+    grep -q 'RESULT: PASS' "$log" && ! grep -Eq 'RESULT: (FAIL|TIMEOUT)|upload: .* [1-9][0-9]* wrong|DDR model:' "$log"
+}
+# Only the fixed-latency ROM model is cycle-identical to the stock memory.
+# A real ROM upload incurs variable DDR latency but still checks each word.
+for c in ${CASES:-0:1 0:2 0:3 0:4 1:3 2:4 3:1 3:4}; do
+    i=${c%:*}
+    p=${c#*:}
+    log=c$TAG$i$p
+    echo "== cpu $i program $p"
+    one "$i" "$p" "$((p>2))" "" "$log" || { cat "$log"; exit 1; }
+    cat "$log"
+    if [[ $PLUS != *+rom* ]]; then
+        ref=s$TAG$i$p
+        one "$i" "$p" "$((p>2))" +stock "$ref" || { cat "$ref"; exit 1; }
+        diff <(grep 'hash bus' "$ref") <(grep 'hash bus' "$log")
+        echo " same bus, video and audio as on the stock memory"
+    fi
+done

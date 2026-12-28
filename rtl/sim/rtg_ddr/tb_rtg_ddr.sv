@@ -184,6 +184,29 @@ localparam [28:0] DDR_WORD = 29'h03200000;
 localparam [28:0] DDR_WORD = 29'h04e00000;
 `endif
 
+`ifdef MISTER_CHAMELEON96
+// Verify physical windows at the external interface. Keep streaming reads
+// inside the translated region, particularly on a backwards miss at Z3+0.
+always @(posedge clk) if (!ddram_busy && (ddram_rd || ddram_we)) begin
+	if (ddram_addr < 29'h02000000 || ddram_addr + ddram_burstcount > 29'h03400000)
+		$fatal(1, "DDR escaped the core reservation at %h", ddram_addr);
+	if (ddram_burstcount > 1 && &ddram_addr[19:0])
+		$fatal(1, "burst crossed an aperture at %h", ddram_addr);
+end
+
+task check_window(input [28:0] logical_addr, input [31:0] physical_addr, input [15:0] value);
+	begin
+		cpu_write(logical_addr[28:1], value);
+		barrier();
+		secondary_read(physical_addr[31:3], got64);
+		if (got64[physical_addr[2:1]*16+:16] !== value)
+			$fatal(1, "wrong DDR destination for %h at %h",logical_addr,physical_addr);
+		cpu_read(logical_addr[28:1], got);
+		if (got !== value) $fatal(1,"wrong DDR read at %h",logical_addr);
+	end
+endtask
+`endif
+
 initial begin
 	repeat (8) @(negedge clk);
 	reset_n = 1'b1;
@@ -240,6 +263,19 @@ initial begin
 	if (ack_count != 1)
 		$fatal(1, "held barrier request acknowledged %0d times", ack_count);
 
+`ifdef MISTER_CHAMELEON96
+	check_window(29'h10000000, 32'h18000000, 16'h1020);
+	check_window(29'h103ffffe, 32'h183ffffe, 16'h3040);
+	check_window(29'h10400000, 32'h18400000, 16'h5060);
+	check_window(29'h107ffffe, 32'h187ffffe, 16'h7080);
+	check_window(29'h06f80000, 32'h18f80000, 16'h89ab);
+	check_window(29'h077ffffe, 32'h197ffffe, 16'hcdef);
+	check_window(29'h07ff4000, 32'h19ff4000, 16'h8888);
+	check_window(29'h0ffffffe, 32'h17fffffe, 16'h2431);
+	check_window(29'h08000008, 32'h10000008, 16'h1111);
+	check_window(29'h08000000, 32'h10000000, 16'h2222);
+	$display("Chameleon96 DDR aperture checks passed");
+`endif
 	$display("RTG DDR coherence/barrier test passed");
 	$finish;
 end

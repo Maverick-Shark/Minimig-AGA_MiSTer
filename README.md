@@ -1,4 +1,13 @@
-# Minimig-AGA_MiSTer
+# Minimig-AGA for Chameleon96
+
+The `ch96_new` branch builds the experimental **Minimig-AGA** variant. It requires the dual APS6404L add-on
+and a Chameleon96 Main from 26 December 2026 or later. It can coexist with teiram's Minimig.
+Both use the Amiga menu and `games/Amiga`.
+
+See the [installation, memory map and verification notes](rtl/ch96/README.md)
+and [dated builds](releases/). Choose a file ending in `_ch96.rbf`.
+
+## Upstream MiSTer project
 
 This is a port of the minimig core to the [MiSTer board](https://github.com/MiSTer-devel).
 

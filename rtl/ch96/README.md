@@ -1,90 +1,125 @@
-# Minimig on the Chameleon96 (work in progress)
+# Minimig-AGA for Chameleon96
 
-Board status (Dec 26 2026): Kickstart 1.3 and Workbench 1.3 from floppy boot into the GUI; R-Type plays with
-sound and no graphic glitches; cold power-on works.
+**Experimental build for the dual PSRAM add-on.** Install a Chameleon96 Main dated
+26 December 2026 or newer. Older versions can try to use addresses beyond the board's
+512 MiB of DDR3L. Use a board image reserving the upper 256 MiB for the FPGA.
 
-Chip and slow RAM go to the two PSRAMs in lockstep (`template/sys/psram/psram_pair.sv`). A
-read takes 20 clocks of 141.9 MHz (141 ns), more than the stock 141 ns slot allows, so each
-access must start in the half colour clock before its slot.
+Copy `releases/Minimig-AGA_YYYYMMDD_ch96.rbf` to `_Unstable` on the SD card or
+install the Minimig-AGA entry from the Chameleon96-devel distribution. Put your own
+Kickstart image at `games/Amiga/KICK.ROM` or select it in the Amiga menu. The filename
+distinguishes this build from teiram's Minimig. The core still identifies itself
+to Main as `Minimig` so both builds share the OSD, configuration and media directory.
 
-## Look-ahead of the DMA slot (`pk_*` ports of `agnus.v`)
+This port combines [MiSTer-devel at 484b1b9](https://github.com/MiSTer-devel/Minimig-AGA_MiSTer/commit/484b1b9)
+with [Manuel Teira's port at 745310f](https://github.com/teiram/Minimig-AGA_MiSTer_ch96/commit/745310f)
+and the [Chameleon96 template](../../template). The older `ch96` clock-test project is separate.
+Teira reported board tests on his own build. Those results do not establish HDMI,
+Kickstart 3.2, ADF or HDF compatibility on this branch.
 
-During cck=0 they give the access Agnus will make in the next cck=1 half: bus taken, memory
-needed, address, direction, burst length and blitter write data. Every engine computes its
-own next slot from the current state plus the register write in flight (nothing else changes
-at the end of a cck=0 half). They are side outputs: the stock build is unchanged (28 outputs
-compared with the original, no difference in 1.6 M colour clocks).
+## Memory map
 
-One behaviour differs, only with `MISTER_CHAMELEON96`: disk DMA takes its slot on Paula's
-request as it was half a slot earlier (`agnus_diskdma.v`). A later request waits for the next
-disk slot; if the request goes away in that moment, the slot is taken and nothing is moved.
-Disk write data is not in the look-ahead: it comes from Paula in the slot itself.
+| Storage | Byte range | Use |
+| --- | --- | --- |
+| APS6404L pair | `000000–1FFFFF` | Up to 2 MiB Chip RAM |
+| APS6404L pair | `400000–57FFFF` | Up to 1.5 MiB Slow RAM |
+| DDR3L | `10000000–17FFFFFF` | One 128 MiB Zorro III board |
+| DDR3L | `18000000–187FFFFF` | Zorro II Fast RAM, 2, 4 or 8 MiB |
+| DDR3L | `18800000–18FFFFFF` | Kickstart, mirrors and cartridge space |
+| DDR3L | `19000000–197FFFFF` | RTG, including the hardware blitter |
+| DDR3L | `19800000–19FFFFFF` | Drive sounds, Ethernet mailbox and file share |
 
-Known gaps, both on the sprite slots only: a write to VBSTOP or BEAMCON0 in the half slot before
-the slot, on the last vertical blanking line; and a VHPOSW write that jumps to a sprite slot
-from the half slot where the sprite is being evaluated (1 case in 3 M random colour clocks).
+The two PSRAMs each supply one byte of a 16-bit word. The FPGA uses block RAM for
+caches, FIFOs and local buffers. The template's video scaler starts at `1E800000`.
 
-Check: `bash rtl/ch96/sim/run_lookahead.sh [ccks]` (6 random runs, every slot compared).
+Zorro II starts at Amiga address `00200000`. Its exclusive end is `00400000`,
+`00600000` or `00A00000` according to AutoConfig. The CPU and CD DMA share the decoder.
+The 8 MiB setting spans the Amiga's `007FFFFF/00800000` boundary without wrapping the
+physical address. Zorro III uses the 128 MiB setting for both large menu choices
+(256 and 384 MiB). **The menu is supplied by Main and still shows the larger sizes.**
 
-## CPU accesses to chip and slow RAM
+The fast CPU path maps the Kickstart mirrors at `A80000` and `B00000` like Gary.
+On a miss, the DDR controller limits the initial burst and subsequent reads to the
+current 8 MiB page. The ROM cache never reads the next line across the RTG boundary.
+The Amiga driver may still supply a DE10 address at `27000000`. Scanout and the blitter
+use `19000000` plus the 23-bit offset.
 
-Measured with the full Minimig and random programs (`sim/full/run_full.sh`; 68000, 68010, 68020,
-68030): at the first clk_28 edge of the cck=1 half, grant (`~l_as & _ta_n & ~(dbr & dbs)`, no
-CIA), address, direction and write data already are those of the access in the cck=0 half that
-follows. No access without that grant and no grant without an access. The 68000 asserts
-UDS/LDS a clock too late for writes, so `fx68k` gives the lanes early (`pkUDSn`, `pkLDSn` ->
-`cpu_wrapper.chip_pk_uds/lds`).
+## Chipset timing
 
-68020/68030: `minimig.v` forces turbo chip and turbo Kickstart (`cachecfg`) once the overlay
-is off, so their fetches use the CPU port of `sdram_ctrl`. Here Kickstart must go to DDR3
-and turbo chip must be off (chip RAM fetches then use the chip bus).
+The PSRAM pair takes 20 or 21 clocks at about 142 MHz to return the first word.
+The original slot is only 20 clocks. The chipset therefore prepares the next request
+while the previous half of the colour clock is running.
 
-## The bridge (`chipram_ch96.sv`)
+### Agnus and the CPU
 
-One access per colour clock (40 clk_ram): Agnus' request is sampled at edge 25, the CPU's (or a
-disk DMA write) at edge 5, and starts a clock later or when the PSRAM pair is free. Burst
-words are rotated into the order of the stock SDRAM burst.
+During `cck=0`, the `pk_*` outputs of `agnus.v` predict the next DMA address,
+direction, burst length and blitter data. Each engine accounts for the pending
+register write. That includes vertical blanking changes and a VHPOSW jump into
+a sprite slot while the evaluations for that slot are still in progress.
 
-`sim/full/run_chipram.sh` runs the full Minimig with chip/slow RAM on `chipram_ch96` + `psram_pair` + two
-chip models. Every word is compared, where the stock logic uses it, with a reference memory that has
-the stock `sdram_ctrl` timing, and each run is repeated on that memory: bus, video and audio
-hashes must be equal. Covered: 68000/010/020/030, OCS and AGA, 1/2/4 word fetches, long CPU
-accesses, blits, copper, audio, sprites, disk DMA both ways (requests and data injected).
-Random programs, not Amiga software; Kickstart is an ideal memory there.
+On Chameleon96, disk DMA reserves the slot from Paula's earlier request. A later
+request waits for the next disk slot. A withdrawn request leaves the slot unused.
+Write data still comes from Paula during the actual slot.
 
-Smallest clk_ram count between data and use seen in the runs (C = calibrated coarse point; the board has C=3):
+CPU accesses use the chip bus. The 68000 presents UDS and LDS one clock later than
+the address on writes, so `fx68k` exports the upcoming byte enables. The 68020 Max
+and 68030 use an instruction cache for Chip RAM and fetch turbo Kickstart from DDR3L.
 
-| | C=3 | C=4 |
-|---|---|---|
-| CPU word | 9 | 8 |
-| Agnus word, 1-word fetch | 8..10 | |
-| Agnus word 0 of a 4-word fetch from the last word of its line | 4 | 3 |
+### PSRAM schedule
 
-The last row is the tightest point: the addressed word comes last. By calculation it is 2
-clocks at C=3 right after a 32-bit CPU access, which the .sdc assumes. Only bitplane/sprite
-pointers not aligned to 8 bytes with FMODE=3 hit it.
+The bridge counts 40 RAM clocks per colour clock, starting at `cck=1`. Its three
+sampling points have matching constraints in `Minimig_ch96.sdc`.
 
-The second word of a 32-bit CPU read has its own register (`rdata2`), as in `sdram_ctrl`: the
-CPU takes it in the next half slot, when a wide Agnus fetch may already be arriving.
+| RAM edge | Request sampled | First possible issue |
+| --- | --- | --- |
+| 2 | CPU read | 3 |
+| 5 | CPU write or disk DMA write | 6 |
+| 25 | Agnus look-ahead | 26 or when the pair is ready |
 
-## Project
+At calibrated coarse capture settings C=4 and C=5, a 32-bit CPU read can occupy
+28 clocks. An AGA burst starting at word 3 needs 27 more clocks to deliver that
+word. Starting the CPU read at edge 6 made it arrive at edge 61, one clock after
+the chipset needed it. Starting at edge 3 leaves two clocks of margin at edge 60.
+The bridge rotates the remaining words into SDRAM order and holds the second CPU
+word separately for the next half slot. Settings beyond C=5 are unverified.
 
-`Minimig_ch96.qpf/.qsf/.sdc`, `files_ch96.qip`. `template/` is the Template_MiSTer_ch96 submodule.
-Timing depends on the seed. The tight path is the hit logic of the stock `cpu_cache_new` (clk_114); on ch96 it is two LUT
-levels deep and leaves out address bit 28, which only tells Zorro II RAM from chip RAM (not cached there). Seed 6 has
-+0.048 ns in the worst PAL condition (clk_ram). NTSC runs 0.9 % faster and needs 0.065 there. Check both, setup and hold, after
-any RTL change.
-Not done yet: the Action Replay's NMI vector (read from ROM through `ar_vsel`) and CD32/CDTV chip DMA.
-Tested on the board: 68000 and 68020, OCS and AGA (Nexus 7), PAL and NTSC, Kickstart 1.3/3.1/3.2, one hour of
-running. Not tested: hard disk, RTG.
+## Build and verification
 
-Known issues:
-- The 68030 is experimental: Nexus 7 stays on its first part (it plays on the 68020), and xSysInfo crashes at random
-  without fast RAM. Cause unknown; the 68030 emulation is the original core's.
-- 68020 Max and the 68030 are much faster with fast RAM (2 MB or more). Without it, code in chip RAM only has the 256-byte
-  instruction cache of the A1200 setting (`ic_cpu` in `cpu_wrapper.v`), as there is no turbo chip RAM here.
-- 68030 fast RAM: the menu's 256M and 384M both give 128 MB.
-- Main_MiSTer_ch96 must be the version of Dec 26 2026 or later: older ones use DDR3 addresses beyond the board's 512 MB.
+Clone `ch96_new` with `--recurse-submodules`. Build revision `Minimig_ch96` for the
+Cyclone V 5CSEBA6U19I7. The push workflow uses teiram's reusable Quartus job.
+The default branch controls availability of scheduled and manual GitHub Actions runs.
+Timing is sensitive to fitter placement. The PLL starts in PAL and switches to NTSC
+at a clock rate about 0.9% faster. Check setup and hold for each new build.
+
+Run from the repository root with Icarus Verilog, GHDL, Verilator, Python 3 and a C++ compiler.
+
+```sh
+export OUT="$(mktemp -d)"
+bash rtl/ch96/sim/run_memory.sh
+bash rtl/ch96/sim/full/run_fast.sh
+bash rtl/ch96/sim/run_lookahead.sh 1500000
+PLUS=+short_reset bash rtl/ch96/sim/full/run_full.sh 12000
+bash rtl/ch96/sim/full/run_chipram.sh 16000
+for d in 6.5 8.5; do
+    PLUS="+pad=$d" CASES="2:4 3:4" bash rtl/ch96/sim/full/run_chipram.sh 16000
+done
+PLUS="+rom +upload" CASES="2:4 3:4" bash rtl/ch96/sim/full/run_chipram.sh 16000
+```
+
+The standalone Fast RAM program uses the TG68K, CPU wrapper, AutoConfig and DDR
+controller. It checks longword and byte accesses, requests a synthetic sector from
+the Gayle IDE interface and copies it into the last 512 bytes of the board. It
+compares every word before jumping into Fast RAM to report completion. The chip bus in that test supplies an artificial reset ROM. The full
+chipset test instead models the fast port at fixed latency and compares PSRAM with
+a reference memory. Its disk DMA stimulus is synthetic. Neither test runs AmigaOS.
+
+### Remaining limitations
+
+- The Action Replay NMI vector and CD32/CDTV DMA to Chip RAM remain unsupported.
+- Teira reported 68030 issues with Nexus 7 and xSysInfo on his build. The 68030
+  remains experimental here. The reported Kickstart 3.2 disk loading issues with
+  4 or 8 MiB of Fast RAM still need verification on a board.
+- Chip RAM fetches on the 68020 Max and 68030 use the chip bus and a small
+  instruction cache. Installing Fast RAM can improve performance.
 
 ## Kickstart and cartridge (`rom_ch96.sv`)
 
@@ -94,12 +129,5 @@ until the word is there. Main's uploads come the same way with the CPU halted. A
 up at every clk_28, before AS, so a hit has no wait state: Kickstart 1.3's memory clear loop takes 22.04 CPU
 clocks per pass, as on an ideal ROM. Only misses wait for DDR3, so ROM code is nearly cycle-exact.
 
-DDR3 map: $10000000 Zorro III (128 MB), $18000000 Zorro II, $18800000 Kickstart, $19000000 RTG,
-$19800000 shared: drive sounds $19800000-$19BFFFFF, A2065 mailbox $19F00000, file share $19FF4000. Zorro III
-is one 128 MB board. The RTG driver keeps using $27000000; `Minimig.sv` maps it.
-
-Main needs the same three addresses: `DSND_ADDR` (`minimig_config.cpp`), `SHMEM_ADDR` (`minimig_share.cpp`) and
-`DDR3_FLAT_BASE` (`minimig_a2065_ddr3.h`), under `CHAMELEON96` on the local branch `minimig-ch96` of Main_MiSTer. An older Main polls the file share beyond the board's 512 MB: do not use it with this core.
-
-Test: `PLUS="+rom +upload" run_chipram.sh` (Avalon model with random latency; checks the upload and every ROM
-word). A Kickstart image as program: `$readmemh` at word $3C0000, `+rom +nodsk +where`.
+Main and the FPGA must use matching shared addresses. Drive sounds start at
+`19800000`, the A2065 mailbox at `19F00000` and file sharing at `19FF4000`.

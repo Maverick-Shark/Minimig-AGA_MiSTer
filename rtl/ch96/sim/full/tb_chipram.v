@@ -83,7 +83,9 @@ module tb_chipram;
 	integer bb_; integer cc=2000, cpu_t=0, aga=0;
 	initial begin
 		if(!$value$plusargs("prog=%s",f)) $finish; $readmemh(f,mem); if(!$value$plusargs("ccks=%d",cc)) cc=100000; if(!$value$plusargs("cpu=%d",cpu_t)) cpu_t=0; if(!$value$plusargs("aga=%d",aga)) aga=0;
-		stock=$test$plusargs("stock"); rom=$test$plusargs("rom"); for(ii=0;ii<4194304;ii=ii+1) ddr[ii]=(ii>=32'h3C0000 && $test$plusargs("upload"))?16'hDEAD:mem[ii]; #300 pinit=0; wait(cd); for(ii=0;ii<4194304;ii=ii+1) begin p1.mem.mem[ii]=mem[ii][15:8]; p2.mem.mem[ii]=mem[ii][7:0]; end
+		stock=$test$plusargs("stock"); rom=$test$plusargs("rom"); for(ii=0;ii<4194304;ii=ii+1) ddr[ii]=(ii>=32'h3C0000 && $test$plusargs("upload"))?16'hDEAD:mem[ii]; #300 pinit=0; wait(cd);
+		if (cf) $fatal(1,"PSRAM pair calibration failed");
+		for(ii=0;ii<4194304;ii=ii+1) begin p1.mem.mem[ii]=mem[ii][15:8]; p2.mem.mem[ii]=mem[ii][7:0]; end
 		rst_n=1; repeat(40) @(posedge clk28);
 		host(1,1); host(3,aga?8'h18:8'h08); host(4,cpu_t); host(5,8'h0F); repeat(40) @(posedge clk28); rst_ext=0; if($test$plusargs("upload")) begin host(1,4); repeat(200) @(posedge clk28); upload; end host(1,0); repeat(40) @(posedge clk28); #1 dut.CONTROL1.rst_cnt=3'd4;   // the reset normally lasts 4 frames
 	end
@@ -100,8 +102,32 @@ endmodule
 `endif
 module pads(input wire sclk,ce_n, input wire [3:0] o,oe, output reg [3:0] i=0);
 	reg sd=0,cd=1; reg [3:0] od=0,oed=0; wire [3:0] sio, dv;
-	always @(sclk) sd <= #(`PAD) sclk; always @(ce_n) cd <= #(`PAD+0.3) ce_n; always @(o) od <= #(`PAD+0.3) o; always @(oe) oed <= #(`PAD+0.3) oe;
-	assign sio = (oed!=0) ? od : 4'bzzzz; always @(sio) i <= #(`PAD) sio;
+	// Keep individual transport delays shorter than one clock period.
+	// With Verilator 5.032 the model can drop transitions from a delayed nonblocking
+	// assignment when two writes to the net are in flight together.
+	real step;
+	initial begin
+		if (!$value$plusargs("pad=%f", step)) step = `PAD;
+		step = step / 3.0;
+	end
+	reg s1=0, s2=0, c1=1, c2=1;
+	reg [3:0] o1=0, o2=0, e1=0, e2=0, i1=0, i2=0;
+	always @(sclk) s1 <= #(step) sclk;
+	always @(s1)   s2 <= #(step) s1;
+	always @(s2)   sd <= #(step) s2;
+	always @(ce_n) c1 <= #(step) ce_n;
+	always @(c1)   c2 <= #(step) c1;
+	always @(c2)   cd <= #(step+0.3) c2;
+	always @(o)    o1 <= #(step) o;
+	always @(o1)   o2 <= #(step) o1;
+	always @(o2)   od <= #(step+0.3) o2;
+	always @(oe)   e1 <= #(step) oe;
+	always @(e1)   e2 <= #(step) e1;
+	always @(e2)   oed <= #(step+0.3) e2;
+	assign sio = (oed!=0) ? od : 4'bzzzz;
+	always @(sio) i1 <= #(step) sio;
+	always @(i1)  i2 <= #(step) i1;
+	always @(i2)  i  <= #(step) i2;
 	aps6404l_model #(.DEPTH(1<<22),.TACLK_NS(3.5),.TOH_NS(0.0),.WAIT_EB(5)) mem(.sclk(sd),.ce_n(cd),.sio(sio));
 	realtime tr=0,cph=1e9; always @(posedge cd) tr=$realtime; always @(negedge cd) if(tr>0 && $realtime-tr<cph) cph=$realtime-tr;
 endmodule

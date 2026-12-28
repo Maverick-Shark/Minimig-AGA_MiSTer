@@ -1,0 +1,51 @@
+"""Generate a small original 68k ROM. No Kickstart image required."""
+import sys
+
+size = int(sys.argv[1])
+assert size in (2, 4, 8)
+last = 0x200000 + (size << 20)
+addr = [0x200000, 0x200004, 0x200008, 0x20000c]
+for edge in range(0x400000, last + 1, 0x200000):
+    addr.extend([edge-8, edge-4])
+    if edge != last:
+        addr.extend([edge, edge+4])
+
+def longword(x):
+    return [x >> 16, x & 0xffff]
+
+# Reset vectors, then enable instructions and clear the cache via MOVEC.
+rom = [0x0003, 0xf000, 0x00f8, 0x0100] + [0x4e71]*124
+rom += [0x46fc, 0x2700, 0x203c, 0, 9, 0x4e7b, 2]
+# Configure the first Zorro II card at $200000.
+rom += [0x13fc, 0x20, 0x00e8, 0x0048]
+values = {}
+for i, a in enumerate(addr):
+    values[a] = 0xace01234 ^ (i * 0x01010101)
+    rom += [0x23fc] + longword(values[a]) + longword(a)
+for a in addr[::-1] + addr:
+    # MOVE.L abs,D0 / CMPI.L #value,D0 / BEQ.S +2 / BRA.S * (on error)
+    rom += [0x2039] + longword(a) + [0x0c80] + longword(values[a]) + [0x6702, 0x60fe]
+# Byte stores in both lanes at the very top of the selected board.
+for lane in range(4):
+    rom += [0x13fc, 0x51+lane] + longword(last-4+lane)
+rom += [0x2039] + longword(last-4) + [0x0c80, 0x5152, 0x5354, 0x6702, 0x60fe]
+# Issue a one-sector IDE read, poll DRQ, and copy 256 words from Gayle to
+# the last 512 bytes of the board using MOVE.W $DA2000,(A0)+ and DBRA.
+for reg, val in [(0x18, 0xe0), (8, 1), (12, 0), (16, 0), (20, 0), (28, 0x20)]:
+    rom += [0x13fc, val, 0x00da, 0x2000+reg]
+rom += [0x0839, 3, 0xda, 0x201c, 0x67f6]
+rom += [0x207c] + longword(last-512) + [0x303c, 255]
+rom += [0x30f9, 0xda, 0x2000, 0x51c8, 0xfff8]
+# Compare the RDSK header and all 254 subsequent words.
+rom += [0x207c] + longword(last-512)
+rom += [0x2018, 0x0c80, 0x5244, 0x534b, 0x6702, 0x60fe]
+rom += [0x303c, 253, 0x323c, 0x8102]
+rom += [0xb258, 0x6702, 0x60fe, 0x5241, 0x51c8, 0xfff6]
+# Execute code from Fast RAM. A write to the testbench's completion port
+# can only be reached after all the comparisons have succeeded.
+code = [0x33fc, 0x600d, 0x0003, 0, 0x60fe]
+for i, w in enumerate(code):
+    rom += [0x33fc, w] + longword(0x201000 + i*2)
+rom += [0x4ef9, 0x0020, 0x1000]
+assert len(rom) < 2048
+print(''.join(f'{w:04x}\n' for w in rom), end='')

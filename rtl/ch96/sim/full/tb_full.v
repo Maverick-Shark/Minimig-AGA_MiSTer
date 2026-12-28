@@ -47,6 +47,11 @@ module tb_full;
 		if(!$value$plusargs("prog=%s",f)) $finish; $readmemh(f,mem); if(!$value$plusargs("ccks=%d",cc)) cc=100000; if(!$value$plusargs("cpu=%d",cpu_t)) cpu_t=0; if(!$value$plusargs("aga=%d",aga)) aga=0;
 		#300 rst_n=1; repeat(40) @(posedge clk28);
 		host(1,1); host(3,aga?8'h18:8'h08); host(4,cpu_t); host(5,8'h0F); repeat(40) @(posedge clk28); rst_ext=0; host(1,0);
+		// As in tb_chipram, optionally skip the four initial idle frames.
+		if ($test$plusargs("short_reset")) begin
+			repeat(40) @(posedge clk28);
+			#1 dut.CONTROL1.rst_cnt=3'd4;
+		end
 	end
 `include "probe.vh"
 endmodule
