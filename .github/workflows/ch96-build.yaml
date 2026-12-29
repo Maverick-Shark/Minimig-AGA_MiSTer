@@ -1,17 +1,21 @@
-# Chameleon96 build-only CI (roadmap Step 1). No release is published here;
-# the release workflow (template ch96-core.yml) is added in Step 13.
+# Chameleon96 checks and builds. No release is published here; the RBF and the
+# reports are attached to the run as artifacts.
 name: ch96-build
 
 on:
   workflow_dispatch:
   push:
-    branches: [ ch96 ]
+    branches: [ ch96-teiram ]
 
 permissions:
   contents: read
 
 env:
   QUARTUS_IMAGE: raetro/quartus:17.0
+
+concurrency:
+  group: ch96-build-${{ github.ref }}
+  cancel-in-progress: true
 
 defaults:
   run:
@@ -20,7 +24,7 @@ defaults:
 
 jobs:
   static:
-    # V1: needs the full history (the checks read the baseline commit with git show)
+    # V1: needs the full history (the checks compare the merge with teiram's commits)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -30,30 +34,59 @@ jobs:
       - name: Static checks
         run: |
           python3 -I docs/ch96/verify/check_ch96_project.py
-          python3 -I docs/ch96/verify/check_roadmap.py --quiet
           python3 -I docs/ch96/verify/ci_check_map.py --selftest
-          python3 -I docs/ch96/verify/check_pll_plan.py
 
-  sim:
-    # Step 2 V2: Verilator testbench of the PLL control and the bring-up screen
+  sim-lookahead:
+    # V2: teiram's test of the DMA slot look-ahead in agnus.v (6 random runs)
     runs-on: ubuntu-24.04
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v6
         with:
           submodules: recursive
       - name: Install Verilator
         run: sudo apt-get update -q && sudo apt-get install -y -q verilator
-      - name: Simulate PAL/NTSC switching and phase steps
-        run: bash rtl/sim/ch96_pll/run.sh
+      - name: Simulate
+        run: |
+          bash rtl/ch96/sim/run_lookahead.sh | tee lookahead.txt
+          if grep -qE 'RESULT: FAIL|MISMATCH' lookahead.txt; then exit 1; fi
+          test "$(grep -c 'RESULT: PASS' lookahead.txt)" = 6
+
+  sim-system:
+    # V2: teiram's full-system tests (chipset + fx68k + TG68K, then chip RAM on PSRAM models)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+      - name: Install Verilator and GHDL
+        run: sudo apt-get update -q && sudo apt-get install -y -q verilator ghdl
+      - name: CPU accesses to chip and slow RAM
+        run: |
+          OUT=$RUNNER_TEMP/full bash rtl/ch96/sim/full/run_full.sh | tee full.txt
+          if grep -q TIMEOUT full.txt; then exit 1; fi
+          test "$(grep -c '^ccks ' full.txt)" = 8
+          test "$(grep -c 'granted but no access 0, access not granted at edge 1 0, early lanes wrong 0' full.txt)" = 8
+      - name: Chip RAM on the PSRAM models against the stock memory
+        run: |
+          OUT=$RUNNER_TEMP/full bash rtl/ch96/sim/full/run_chipram.sh 12000 "$GITHUB_WORKSPACE/template/sys/psram" | tee chipram.txt
+          if grep -qE 'FAIL|TIMEOUT' chipram.txt; then exit 1; fi
+          test "$(grep -c 'RESULT: PASS' chipram.txt)" = 8
+          test "$(grep -c 'same bus, video and audio as on the stock memory' chipram.txt)" = 8
+      - name: Build logs
+        if: failure()
+        run: tail -n 40 "$RUNNER_TEMP"/full/*.log || true
 
   build:
-    # 5x is the released ratio; 6x and 7x are compiled for their clock reports (Step 2)
-    name: build (${{ matrix.ratio }}x)
+    # V2: full compile. Seed 6 is teiram's; the other seeds show the timing spread.
+    name: build (seed ${{ matrix.seed }})
     runs-on: ubuntu-latest
+    timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
-        ratio: [5, 6, 7]
+        seed: [6, 1, 3]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -70,102 +103,66 @@ jobs:
 
       - name: Compile Minimig_ch96
         run: |
-          # strip the multicorner option if present (17.0 rejects it); only in this working copy
+          # 17.0 rejects the multicorner option if present; only changed in this working copy
           sed -i '/TIMING_ANALYZER_MULTICORNER_ANALYSIS/d' Minimig_ch96.qsf
-          if [ "${{ matrix.ratio }}" != 5 ]; then
-            echo 'set_global_assignment -name VERILOG_MACRO "CH96_SCLK_${{ matrix.ratio }}X=1"' >> Minimig_ch96.qsf
-          fi
+          sed -i 's/^set_global_assignment -name SEED .*/set_global_assignment -name SEED ${{ matrix.seed }}/' Minimig_ch96.qsf
+          grep -n 'name SEED' Minimig_ch96.qsf
           docker run --rm -v "$GITHUB_WORKSPACE":/build -w /build "$QUARTUS_IMAGE" \
-            quartus_sh --flow compile Minimig_ch96
+            quartus_sh --flow compile Minimig_ch96 > compile.log 2>&1 || { grep -E '^Error' compile.log | head -40; tail -n 20 compile.log; exit 1; }
 
-      - name: Report checks (Step 1 V2, strict)
+      - name: Report checks
         run: |
           ls -la output_files
-          test -s output_files/Minimig_ch96.map.rpt || { echo "no Analysis & Synthesis report"; exit 1; }
-          grep -h "Top-level Entity Name" output_files/*.map.rpt || true
-          ERR=$(cat output_files/Minimig_ch96.*.rpt | grep -E '^Error \(' | sort -u | head -40 || true)
-          [ -z "$ERR" ] || { echo "$ERR"; exit 1; }
           python3 -I docs/ch96/verify/ci_check_map.py output_files/Minimig_ch96.map.rpt \
             --rbf output_files/Minimig_ch96.rbf
 
-      - name: PLL placement and clocks (report-only)
+      - name: Constraints that matched nothing, PSRAM placement, main file warnings
         if: always()
         run: |
-          FIT=output_files/Minimig_ch96.fit.rpt STA=output_files/Minimig_ch96.sta.rpt
-          [ -f "$FIT" ] && sed -n '/^; PLL Usage Summary/,/^$/p' "$FIT" | grep -E 'PLL|Output|Counter|Phase|altera_pll_i' | cut -c1-260 || true
-          [ -f "$STA" ] && sed -n '/^; Clocks /,/^$/p' "$STA" | grep -E 'Clock Name|altera_pll_i' | cut -c1-200 || true
-          cat output_files/Minimig_ch96.*.rpt | grep -E '^(Critical )?Warning \(' \
-            | grep -Ei 'pll|ch96|332174|332049' | sort -u | head -40 || true
+          [ -f compile.log ] || exit 0
+          echo "== ignored SDC lines";  grep -E 'Ignored .* at Minimig_ch96\.sdc' compile.log | cut -c1-220 | sort -u || true
+          echo "== PSRAM placement";    grep -E 'PSRAM_PLACE' compile.log | cut -c1-220 | sort -u | head -30 || true
+          echo "== Minimig.sv / ch96";  grep -E '^(Critical )?Warning \(.*(Minimig\.sv|rtl/ch96/)' compile.log | cut -c1-220 | sort -u | head -40 || true
 
-      - name: SDC collections (report-only)
-        continue-on-error: true
-        run: |
-          rc=0
-          docker run --rm -v "$GITHUB_WORKSPACE":/build -w /build "$QUARTUS_IMAGE" \
-            quartus_sta -t docs/ch96/verify/ci_sta_report.tcl > sta_report.txt 2>&1 || rc=$?
-          grep -E "CH96-STA" sta_report.txt || true
-          grep -E "Ignored filter" sta_report.txt | grep -E "ch96|Minimig_ch96" || true
-          # continue-on-error keeps the job green, but the step still shows a failure here
-          exit "$rc"
-
-      - name: Timing summary (report-only until Step 11)
+      - name: Timing summary
         if: always()
         run: |
           STA=output_files/Minimig_ch96.sta.rpt
-          [ -f "$STA" ] || { echo "No timing report" >> "$GITHUB_STEP_SUMMARY"; exit 0; }
+          [ -f "$STA" ] || { echo "No timing report"; exit 0; }
           {
-            echo "## Minimig_ch96 - timing (slow model)"
+            echo "## Minimig_ch96 seed ${{ matrix.seed }} - timing (slow model)"
             echo '```'
             for s in "Setup Summary" "Hold Summary" "Recovery Summary" "Removal Summary"; do
               echo "== $s"
-              sed -n "/; .*Model $s/,/^\$/p" "$STA" | grep -E '^; (Slow|Fast)|^; [a-z_]' | cut -c1-110 || true
+              sed -n "/; .*Model $s/,/^\$/p" "$STA" | grep -E '^; (Slow|Fast)|^; [a-zA-Z_|*]' | cut -c1-130 || true
             done
             echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload reports and bitstream
+      - name: Upload bitstream and reports
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: ${{ matrix.ratio == 5 && 'ch96-build' || format('ch96-build-{0}x', matrix.ratio) }}
+          name: ch96-seed${{ matrix.seed }}
           path: |
             output_files/*.rbf
             output_files/*.rpt
             output_files/*.summary
-            sta_report.txt
+            compile.log
           if-no-files-found: warn
 
-  de10-baseline-map:
-    # Analysis & Synthesis of the DE10 revision must equal the baseline commit's (macro off).
+  de10-map:
+    # The DE10-Nano revision must still pass Analysis & Synthesis after the merge.
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v6
         with:
           submodules: recursive
-          fetch-depth: 0
       - run: docker pull "$QUARTUS_IMAGE"
-      - name: Map head and baseline
+      - name: Analysis and Synthesis of Minimig (DE10-Nano)
         run: |
-          git worktree add ../base 7251946
-          for d in "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/../base"; do
-            docker run --rm -v "$d":/build -w /build "$QUARTUS_IMAGE" \
-              sh -c "quartus_sh -t sys/build_id.tcl Minimig Minimig && quartus_map Minimig"
-          done
-          for d in "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/../base"; do
-            # the heading row is anchored (a table of contents entry cannot start the window);
-            # the window ends at the third border after it: heading, header row, last data row
-            awk '/^; Analysis & Synthesis Resource Usage Summary +;/{f=1;next} f&&/^\+[-+]+\+$/{c++; if(c==3)exit} f{print}' \
-              "$d"/output_files/Minimig.map.rpt > "$d"/map_summary.txt
-            test "$(wc -l < "$d"/map_summary.txt)" -gt 5 || { echo "empty resource summary in $d"; exit 1; }
-            grep -Eq '^; [^;]+; +[0-9]' "$d"/map_summary.txt || { echo "no numeric usage row in $d"; exit 1; }
-          done
-          cat "$GITHUB_WORKSPACE/map_summary.txt"
-          diff "$GITHUB_WORKSPACE/map_summary.txt" "$GITHUB_WORKSPACE/../base/map_summary.txt" \
-            && echo "DE10 map summary identical to baseline 7251946"
-      - uses: actions/upload-artifact@v6
-        if: always()
-        with:
-          name: de10-map
-          path: |
-            output_files/*.map.*
-            map_summary.txt
+          docker run --rm -v "$GITHUB_WORKSPACE":/build -w /build "$QUARTUS_IMAGE" \
+            sh -c "quartus_sh -t sys/build_id.tcl Minimig Minimig && quartus_map Minimig" > map.log 2>&1 \
+            || { grep -E '^Error' map.log | head -40; exit 1; }
+          tail -n 3 map.log

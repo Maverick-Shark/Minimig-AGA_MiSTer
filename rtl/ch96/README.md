@@ -1,5 +1,10 @@
 # Minimig on the Chameleon96 (work in progress)
 
+Maverick-Shark fork, branch `ch96-teiram`: this is teiram's design with two changes. The top level is
+`sys_top` from this repository's `sys/` (Chameleon96 parts behind `MISTER_CHAMELEON96`, pads in `ch96/`),
+not `template/sys/ch96_top.sv`. `rtl/rtg_blit.v` (newer than teiram's base) keeps the RTG memory at
+$19000000. The board status and test results below are teiram's, not from this fork.
+
 Board status (Dec 26 2026): Kickstart 1.3 and Workbench 1.3 from floppy boot into the GUI; R-Type plays with
 sound and no graphic glitches; cold power-on works.
 
