@@ -155,7 +155,8 @@ if {[string equal "quartus_fit" $::TimeQuestInfo(nameofexecutable)]} {
 	set_clock_uncertainty -add -setup -from $clk_114 -to $clk_114 1.40
 	set_clock_uncertainty -add -hold -from $clk_114 -to $clk_114 0.100
 	set_clock_uncertainty -add -hold -from $clk_28 -to $clk_114 0.100
-	set_clock_uncertainty -add -setup -from $clk_28  -to $clk_114 0.9
+	# TG68K register selection feeds the DDR write staging and byte enables.
+	set_clock_uncertainty -add -setup -from $clk_28  -to $clk_114 1.85
 	set_clock_uncertainty -add -setup -from $clk_ram -to $clk_ram 0.55
 	set_clock_uncertainty -add -setup -from $clk_114 -to $clk_28 0.55
 	set_clock_uncertainty -add -setup -from $clk_28 -to $clk_28 1.0
