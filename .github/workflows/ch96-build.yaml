@@ -13,10 +13,6 @@ permissions:
 env:
   QUARTUS_IMAGE: raetro/quartus:17.0
 
-concurrency:
-  group: ch96-build-${{ github.ref }}
-  cancel-in-progress: true
-
 defaults:
   run:
     # explicit bash gives -eo pipefail (the implicit shell has no pipefail)
@@ -137,14 +133,17 @@ jobs:
       - name: Timing summary
         if: always()
         run: |
-          STA=output_files/Minimig_ch96.sta.rpt
-          [ -f "$STA" ] || { echo "No timing report"; exit 0; }
+          [ -f output_files/Minimig_ch96.sta.rpt ] || { echo "No timing report"; exit 0; }
+          # all corners (the project itself analyses one); the worst slack per check and clock
+          docker run --rm -v "$GITHUB_WORKSPACE":/build -w /build "$QUARTUS_IMAGE" \
+            quartus_sta Minimig_ch96 --multicorner=on > sta_all.log 2>&1 || true
           {
-            echo "## Minimig_ch96 seed ${{ matrix.seed }} - timing (slow model)"
+            echo "## Minimig_ch96 seed ${{ matrix.seed }} - timing"
             echo '```'
-            for s in "Setup Summary" "Hold Summary" "Recovery Summary" "Removal Summary"; do
-              echo "== $s"
-              sed -n "/; .*Model $s/,/^\$/p" "$STA" | grep -E '^; (Slow|Fast)|^; [a-zA-Z_|*]' | cut -c1-130 || true
+            for f in compile.log sta_all.log; do
+              echo "== $f"
+              grep -E 'Analyzing .* Model|Worst-case [a-z. ]+ slack|Timing requirements not met|\(332119\)' "$f" \
+                | sed -E 's/^ *(Critical Warning|Warning|Info)( \([0-9]+\))?: //; s/File: .*//' | cut -c1-150 || true
             done
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
@@ -159,6 +158,7 @@ jobs:
             output_files/*.rpt
             output_files/*.summary
             compile.log
+            sta_all.log
           if-no-files-found: warn
 
   de10-map:
