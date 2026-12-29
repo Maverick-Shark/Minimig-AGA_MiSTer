@@ -9,10 +9,12 @@ if {[string match "*quartus_sta*" [info nameofexecutable]]} {
     create_timing_netlist
     read_sdc
     update_timing_netlist
-    foreach_in_collection p [get_timing_paths -setup -npaths 12 -nworst 1] {
-        set src [get_node_info -name [get_path_info $p -from]]
-        set dst [get_node_info -name [get_path_info $p -to]]
-        puts "CH96_PATH [get_path_info $p -slack] ns: $src -> $dst"
+    foreach kind {setup hold} {
+        foreach_in_collection p [get_timing_paths -$kind -npaths 12 -nworst 1] {
+            set src [get_node_info -name [get_path_info $p -from]]
+            set dst [get_node_info -name [get_path_info $p -to]]
+            puts "CH96_PATH $kind [get_path_info $p -slack] ns: $src -> $dst"
+        }
     }
     delete_timing_netlist
     project_close

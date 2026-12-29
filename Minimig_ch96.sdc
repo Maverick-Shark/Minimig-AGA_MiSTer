@@ -108,7 +108,7 @@ set_false_path -from [get_registers {*|chipram_ch96:bridge|rdata*}] -to $bridge_
 set_multicycle_path -setup -start 2 -from [get_registers {*|chipram_ch96:bridge|rdata*}] -to $clk_28
 set_multicycle_path -hold  -start 1 -from [get_registers {*|chipram_ch96:bridge|rdata*}] -to $clk_28
 
-# Two paths that need no timing. Not for the fitter: SEED 6 was placed without these rules, and they change the placement.
+# Two paths that need no timing. Keep the fitter conservative and apply these only during final analysis.
 if {![string equal "quartus_fit" $::TimeQuestInfo(nameofexecutable)]} {
 	# The calibration's busy flag gates qvalid, so it reaches the enables of rdata*. It only changes while the
 	# core is held in reset (chipram_ready low), when nobody uses rdata*.
@@ -151,9 +151,10 @@ set_multicycle_path -from $clk_114 -to {*|ascal|*} -setup 2
 set_multicycle_path -from $clk_114 -to {*|ascal|*} -hold 1
 
 if {[string equal "quartus_fit" $::TimeQuestInfo(nameofexecutable)]} {
-	set_clock_uncertainty -add -setup -from $clk_114 -to $clk_114 1.25
-	set_clock_uncertainty -add -hold -from $clk_114 -to $clk_114 0.050
-	set_clock_uncertainty -add -hold -from $clk_28 -to $clk_114 0.050
+	# Reserve extra routing margin in the DDR domain during fitting only.
+	set_clock_uncertainty -add -setup -from $clk_114 -to $clk_114 1.40
+	set_clock_uncertainty -add -hold -from $clk_114 -to $clk_114 0.100
+	set_clock_uncertainty -add -hold -from $clk_28 -to $clk_114 0.100
 	set_clock_uncertainty -add -setup -from $clk_28  -to $clk_114 0.9
 	set_clock_uncertainty -add -setup -from $clk_ram -to $clk_ram 0.55
 	set_clock_uncertainty -add -setup -from $clk_114 -to $clk_28 0.55
