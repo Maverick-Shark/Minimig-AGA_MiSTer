@@ -37,20 +37,30 @@ jobs:
           python3 -I docs/ch96/verify/ci_check_map.py --selftest
 
   sim-lookahead:
-    # V2: teiram's test of the DMA slot look-ahead in agnus.v (6 random runs)
+    # V2: teiram's test of the DMA slot look-ahead in agnus.v (6 random runs), run on this tree and
+    # on his (745310f) with the same seeds. His README documents a rare gap (VHPOSW writes), so the
+    # requirement is "no different from his", with every mismatch printed.
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v6
         with:
           submodules: recursive
+          fetch-depth: 0
       - name: Install Verilator
         run: sudo apt-get update -q && sudo apt-get install -y -q verilator
-      - name: Simulate
+      - name: Simulate this tree and teiram's
         run: |
-          bash rtl/ch96/sim/run_lookahead.sh | tee lookahead.txt
-          if grep -qE 'RESULT: FAIL|MISMATCH' lookahead.txt; then exit 1; fi
-          test "$(grep -c 'RESULT: PASS' lookahead.txt)" = 6
+          git worktree add -q "$RUNNER_TEMP/his" 745310f
+          bash rtl/ch96/sim/run_lookahead.sh > ours.txt &
+          bash "$RUNNER_TEMP/his/rtl/ch96/sim/run_lookahead.sh" > his.txt &
+          wait
+          {
+            echo "## Slot look-ahead: this tree"
+            echo '```'; cat ours.txt; echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$(grep -c 'RESULT: ' ours.txt)" = 6
+          diff his.txt ours.txt && echo "identical to teiram's tree"
 
   sim-system:
     # V2: teiram's full-system tests (chipset + fx68k + TG68K, then chip RAM on PSRAM models)
