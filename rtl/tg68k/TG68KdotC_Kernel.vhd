@@ -414,6 +414,7 @@ architecture logic of TG68KdotC_Kernel is
 	signal MSP					: std_logic_vector(31 downto 0);
 	signal ISP					: std_logic_vector(31 downto 0);
 	signal cclr					: std_logic_vector(4 downto 0);
+	signal ic_cmd				: std_logic_vector(1 downto 0);
 	signal cacr_wr				: std_logic;
 	signal CACR_DC				: std_logic;
 	signal CACR_DC_owned		: std_logic;
@@ -4698,6 +4699,7 @@ PROCESS (clk, cpu, OP1out, OP2out, opcode, exe_condition, nextpass, micro_state,
 	if rising_edge(clk) then
 	  if Reset = '1' then
 		VBR <= (others => '0');
+		ic_cmd <= "00";
 		CACR <= (others => '0');
 		CAAR <= (others => '0');
 		MSP <= (others => '0');
@@ -4715,6 +4717,7 @@ PROCESS (clk, cpu, OP1out, OP2out, opcode, exe_condition, nextpass, micro_state,
 		    when X"001" => DFC <= reg_QA(2 downto 0); -- DFC -- 68010+
 		    when X"002" =>
 		      cacr_wr <= '1';
+		      ic_cmd <= reg_QA(3 downto 2);
 		      if CPU030 = '1' then
 		        CACR <= reg_QA(13 downto 0) and "11001100010011";
 		        if (reg_QA(11) or reg_QA(10) or reg_QA(3) or reg_QA(2)) = '1' then
@@ -4931,7 +4934,10 @@ PROCESS (clk)
   opc_cond  <= exe_condition;
   opc_snd   <= sndOPC;
   opc_dbx   <= '1' when micro_state = dbcc1 and exe_condition = '0' and c_out(1) = '0' else '0';
-  opc_cacr  <= CACR;
+  -- The 030 masks the write-only CI/CE bits on readback. The Chip RAM
+  -- instruction cache needs both commands on the opc_cacr_wr cycle,
+  -- including consecutive clears while the DDR clear pulse is still high.
+  opc_cacr  <= CACR(13 downto 4) & ic_cmd & CACR(1 downto 0) when cacr_wr = '1' else CACR;
   opc_cacr_wr <= cacr_wr;
   opc_caar  <= CAAR(7 downto 2);
   pmmu_ins <= '1' WHEN CPU030='1' AND opcode(15 downto 6)="1111000000" ELSE '0';

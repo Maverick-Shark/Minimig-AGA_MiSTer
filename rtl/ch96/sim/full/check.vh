@@ -28,7 +28,7 @@
 			$display("cpu %b aga %0d ccks %0d | cpu rd %0d (long %0d) wr %0d (long %0d) | dma rd %0d wide %0d wr %0d (disk %0d) | C=%0d",cpucfg[1:0],aga,n,ncr,nlr,ncw,nlw,ndr,nd48,ndw,ndk,cst_);
 			if(rom) $display(" rom reads %0d, DDR3 bursts %0d",nrom,nmiss);
 			$display(" words that differ %0d, memory words that differ %0d, overrun %b, CE# high min %0.1f %0.1f, clk_ram from data to use: cpu %0d dma %0d wide %0d",bad,k,ovr,p1.cph,p2.cph,slackc,slackd,slack48);
-			$display(" hash bus %h video/audio %h RESULT: %s",h,hv,(bad||k>1||ovr||cf||p1.cph<18||p2.cph<18)?"FAIL":"PASS"); $finish; end end
+			$display(" hash bus %h video/audio %h RESULT: %s",h,hv,(bad||nib||k>1||ovr||cf||p1.cph<18||p2.cph<18)?"FAIL":"PASS"); $finish; end end
 	end
 	initial #4_000_000_000 begin $display("RESULT: TIMEOUT n=%0d",n); $finish; end
 	// +prog of real software: where the CPU is and what the chipset is set to, every 20000 colour clocks
@@ -38,7 +38,7 @@
 		if(!cck && dut.CPU1.enable && ~crw && ca[23:16]==8'hDF && ca[8:1]>=8'h40 && ca[8:1]<=8'h4B) $display("CPU n=%0d %h <= %h",n,{ca[8:1],1'b0},dut.cpu_data_out); end
 	// a cache line replaced between DTACK and the use of the word
 	integer nrep=0; always @(posedge clk28) if(run && rom && ras && rsel && rrd && !dut.CPU1._ta_n && romc.f_we && romc.f_a[10:3]==raa[10:3] && romc.f_a!=raa[22:3]) begin nrep=nrep+1; if(nrep<=3) $display("promised line %h replaced by %h at n=%0d",{raa[22:3],3'd0},{romc.f_a,3'd0},n); end
-	// every instruction word the TG68K takes from chip RAM (the programs never write to their code)
+	// every instruction word the TG68K takes from chip RAM (rewritten code must be flushed before fetching)
 	integer nif=0, nib=0; always @(posedge clk28) if(run && cachecfg[0] && |cpucfg[1:0] && cpu.clkena_p_throttled && cpu.cpustate_p==0 && cpu.cpu_addr_m[31:21]==0) begin nif=nif+1;
 		if(cpu.cpu_din!==mem[cpu.cpu_addr_m[22:1]]) begin nib=nib+1; if(nib<=5) $display("RESULT: FAIL fetch %h got %h want %h n=%0d",cpu.cpu_addr_m,cpu.cpu_din,mem[cpu.cpu_addr_m[22:1]],n); end end
 	final if(|cpucfg[1:0]) $display(" chip RAM instruction words %0d, wrong %0d, loop program passes %0d, last value %h",nif,nib,mem[22'h18000],mem[22'h18001]);

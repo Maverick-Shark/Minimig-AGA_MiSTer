@@ -11,6 +11,13 @@ iverilog -g2012 -s tb_rom -o "$o/rom" ch96/sim/tb_rom.sv ch96/rom_ch96.sv
 vvp "$o/rom"
 iverilog -g2012 -s tb_slots -o "$o/slots" ch96/sim/tb_slots.sv ch96/chipram_ch96.sv
 vvp "$o/slots"
+for mode in 0 1; do
+    iverilog -g2012 -DMISTER_CHAMELEON96 -s tb_cache_snoop -Ptb_cache_snoop.LINE_TAKE=$mode \
+        -o "$o/snoop" sim/cache/dpram_sim.v cpu_cache_new.v sim/cache/tb_cache_snoop.sv
+    vvp "$o/snoop" > "$o/snoop-$mode.log"
+    grep -E 'RACE:|RUN:|snoop with cache disabled' "$o/snoop-$mode.log"
+    grep -q '^RUN: PASS' "$o/snoop-$mode.log"
+done
 build_test() {
     local top=$1
     shift

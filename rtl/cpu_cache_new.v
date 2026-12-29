@@ -421,8 +421,11 @@ always @ (posedge clk) begin
         cpu_sm_adr <= {cpu_adr_idx, cpu_adr_blk};
         cpu_sm_iram0_we <= itag0_match && itag0_valid /*&& !cc_fr*/;
         cpu_sm_iram1_we <= itag1_match && itag1_valid /*&& !cc_fr*/;
-        cpu_sm_dram0_we <= dtag0_match && dtag0_valid && cc_den /*&& !cc_fr*/;
-        cpu_sm_dram1_we <= dtag1_match && dtag1_valid && cc_den /*&& !cc_fr*/;
+        // A disabled cache can still contain valid data lines. Keep them
+        // coherent with CPU stores so a later instruction fetch cannot hit
+        // old code through the data way when caching is re-enabled.
+        cpu_sm_dram0_we <= dtag0_match && dtag0_valid;
+        cpu_sm_dram1_we <= dtag1_match && dtag1_valid;
         cpu_sm_long       <= LINE_TAKE && cpu_long;
         cpu_sm_mem_dat_lo <= cpu_dat_w_lo;
         cpu_sm_i0l        <= itag0_match && itag0_valid;
@@ -673,8 +676,8 @@ always @ (posedge clk) begin
         sdr_sm_mem_dat_w <= snoop_dat_w;
         sdr_sm_iram0_we <= sdr_itag0_match && sdr_itag0_valid;
         sdr_sm_iram1_we <= sdr_itag1_match && sdr_itag1_valid;
-        sdr_sm_dram0_we <= sdr_dtag0_match && sdr_dtag0_valid && cc_den;
-        sdr_sm_dram1_we <= sdr_dtag1_match && sdr_dtag1_valid && cc_den;
+        sdr_sm_dram0_we <= sdr_dtag0_match && sdr_dtag0_valid;
+        sdr_sm_dram1_we <= sdr_dtag1_match && sdr_dtag1_valid;
         sdr_sm_state <= SDR_SM_IDLE;
       end
       default: sdr_sm_state <= SDR_SM_INIT0;

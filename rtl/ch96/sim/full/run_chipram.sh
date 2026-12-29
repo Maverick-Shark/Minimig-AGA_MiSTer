@@ -5,6 +5,7 @@
 # against the stock memory timing, and each run repeated on the stock memory to compare hashes.
 #   run_chipram.sh [colour clocks] [PSRAM folder]    OUT=<dir from run_full.sh> reuses its files
 set -e
+if [[ -n ${ADF_IMAGE:-} ]]; then ADF_IMAGE=$(realpath "$ADF_IMAGE"); fi
 H=$(cd "$(dirname "$0")" && pwd); N=${1:-12000}; PS=${2:-$H/../../../../template/sys/psram}; O=${OUT:?a folder already used by run_full.sh}
 cd "$H/../../.."
 F="$(ls agnus*.v cia*.v denise*.v paula*.v MiSTer*.v | grep -v 'beamcounter\|agnus_copper\|paula_floppy') gary.v gayle.v ide.v cart.v amiga_clk.v minimig_syscontrol.v minimig_sram_bridge.v minimig_m68k_bridge.v minimig_bankmapper.v minimig.v memory_router.v cpu_wrapper.v cpu_cycles.v cdtv_bridge.v cdtv_nvram.v $(ls fx68k/*.sv)"
@@ -19,9 +20,11 @@ verilator --binary --timing -O3 -j ${JOBS:-2} --output-split 20000 -Wno-fatal -W
   $F "$C/beam.v" "$C/copper_s.v" "$C/fifo_s.v" "${FLOPPY[@]}" "$C/userio_s.v" "$H/stubs.v" "$O/tg68.v" > "$O/buildc${TAG}.log" 2>&1 || { grep -m9 '%Error' "$O/buildc${TAG}.log"; exit 1; }
 cd "$O"
 if [[ $ADF == 1 ]]; then
-    python3 -I "$H/gen_adf.py"
+    args=(--lba "${ADF_LBA:-0}")
+    if [[ -n ${ADF_IMAGE:-} ]]; then args+=(--adf "$ADF_IMAGE"); fi
+    python3 -IB "$H/gen_adf.py" "${args[@]}"
     # OSD CPU control byte with both caches enabled. Bit 5 selects EC030.
-    for c in ${CASES:-15:4 15:8 46:4 46:8}; do
+    for c in ${CASES:-15:4 15:8 46:4 46:8 14:4 14:8}; do
         cpu=${c%:*}
         mb=${c#*:}
         log="adf-$cpu-$mb"

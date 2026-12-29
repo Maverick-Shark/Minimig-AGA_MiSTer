@@ -77,6 +77,26 @@ an illegal instruction. The prompt to wait for disk activity before rebooting
 does not measure I/O latency. Reproducing the alert requires more than a
 successful sector transfer.
 
+### Reusing memory for code
+
+Two cache failures were reproduced with short 68k programs on the RTL in
+`Minimig-AGA_20261228_ch96.rbf`. Both could deliver an old instruction after
+a successful write.
+
+* On the 68030 and 68EC030 the Chip RAM instruction cache missed the clear
+  commands in MOVEC to CACR. The register masks these write-only bits on
+  readback. The wrapper now receives the commands on the write cycle, including
+  a single-entry clear using CAAR.
+* On 68020 Max, a store while caching was off could leave a valid Fast RAM
+  data line stale. The next instruction fetch could use that line after
+  caching resumed. CPU stores and DMA snoops now update matching lines even
+  while hits are disabled.
+
+These tests reproduce stale instructions independently of disk speed.
+They do not establish which instruction caused a particular AmigaOS alert.
+Alert `8000000B` means a Line-F exception. The task address identifies the
+task, not the faulting instruction.
+
 ### Incomplete reads in Main
 
 At Main revision `d98ab96`, a short file read can leave bytes from a previous
@@ -170,7 +190,8 @@ ADF=1 PLUS="+pad=8.5 +starve" bash rtl/ch96/sim/full/run_chipram.sh 58000
 ```
 
 The standalone Fast RAM program uses the TG68K, CPU wrapper, AutoConfig and DDR
-controller. It checks longword and byte accesses, copies synthetic sectors
+controller. It rewrites and executes a Fast RAM routine across a cache disable
+and enable, checks longword and byte accesses, copies synthetic sectors
 from Gayle into the top of Fast RAM and runs code delivered by the transfer.
 The bench also compares every word directly in DDR3L. It exercises word and
 longword PIO, delayed data after DRQ, variable DDR waitrequest and two
@@ -188,11 +209,23 @@ requests and checks PSRAM against the original chip bus timing. The ROM upload
 case also models stalls on the DDR3L bus.
 
 `ADF=1` uses the real Paula floppy FIFO and the cached DDR controller. An original
-boot ROM selects DF0, programs disk DMA and waits for DSKBLK. The host supplies
-one generated 512-byte Amiga sector encoded as 544 MFM words. The CPU copies the
-sector from Chip RAM to the end of the Fast RAM board and compares it. The bench
-also checks the stored words directly in both PSRAM models and DDR3L. It runs the
-68020 Max and 68EC030 with 4 and 8 MiB using the Amiga menu configuration bytes.
+boot ROM rewrites a Chip RAM subroutine and tests both instruction cache clear
+commands. It selects DF0, programs disk DMA and waits for DSKBLK. The host supplies
+a generated sector or a sector from a local 880 KiB DD image as 544 MFM words.
+The CPU copies the raw words to the end of Fast RAM and decodes the 512-byte
+payload across the Amiga address `00400000` or `00800000`. It compares the
+decoded data with the original bytes. The bench checks PSRAM and DDR3L directly.
+The default CPU modes are 68020 Max, 68EC030 and 68030 with 2 MiB Chip RAM and
+4 or 8 MiB Fast RAM.
+
+After preparing `OUT` as above, use a local image and a zero-based sector number
+from 0 to 1759. The generated test files in `OUT` include the sector data.
+
+```sh
+ADF=1 ADF_IMAGE=/path/to/disk.adf ADF_LBA=0 PLUS="+pad=8.5 +starve" \
+  bash rtl/ch96/sim/full/run_chipram.sh 58000
+```
+
 With `+starve` the host lets the FIFO drain twice and waits a further
 4,000 clocks each time. The test checks that DMA remains pending, no extra words
 are written and the transfer resumes at the correct offset.

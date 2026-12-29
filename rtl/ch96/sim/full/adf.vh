@@ -72,7 +72,15 @@
             if (line[16*(j%4)+:16] !== sector[j])
                 $fatal(1,"Fast RAM word %0d expected %h got %h",j,sector[j],line[16*(j%4)+:16]);
         end
-        $display("PASS ADF CPU=%0d Fast RAM=%0d MiB C=%0d Paula to PSRAM to DDR3L, 544 words",cpucfg,mb,cst_);
+        // Bypass the CPU caches. A good CPU compare alone could hide a
+        // write to the wrong physical Z2 page. ROM +$800 holds the payload.
+        for (integer j=0; j<256; j=j+1) begin
+            line = dram.mem[(mb==8 ? 64'h18600000 : 64'h18200000)/8 - 32 + j/4];
+            if (line[16*(j%4)+:16] !== mem['h3c0400+j])
+                $fatal(1,"decoded payload mismatch in DDR at word %0d",j);
+        end
+        if (nib) $fatal(1,"stale Chip RAM instruction fetches: %0d",nib);
+        $display("PASS ADF CPU=%0d Fast RAM=%0d MiB C=%0d Paula to PSRAM to DDR3L, 544 words, 512 bytes decoded",cpucfg,mb,cst_);
         $finish;
     end
     always @(posedge clk28) if (crst && !rst_ext && n>0 && n%5000==0 && clk7_en && cck)

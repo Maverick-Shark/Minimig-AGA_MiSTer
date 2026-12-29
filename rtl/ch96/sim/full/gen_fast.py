@@ -1,5 +1,9 @@
 """Generate a small original 68k ROM. No Kickstart image required."""
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from cache_rom import fast_code
 
 size = int(sys.argv[1])
 assert size in (2, 4, 8)
@@ -18,6 +22,7 @@ rom = [0x0003, 0xf000, 0x00f8, 0x0100] + [0x4e71]*124
 rom += [0x46fc, 0x2700, 0x203c, 0, 9, 0x4e7b, 2]
 # Configure the first Zorro II card at $200000.
 rom += [0x13fc, 0x20, 0x00e8, 0x0048]
+rom += fast_code(last-0x104)
 values = {}
 for i, a in enumerate(addr):
     values[a] = 0xace01234 ^ (i * 0x01010101)

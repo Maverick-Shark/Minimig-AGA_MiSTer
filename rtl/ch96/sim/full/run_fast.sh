@@ -20,7 +20,7 @@ verilator --binary --timing -DMISTER_CHAMELEON96 --top-module tb_fast \
 cp fx68k/*.mem "$O/"
 cd "$O"
 for mb in 2 4 8; do
-    python3 -I "$H/gen_fast.py" "$mb" > "z2-$mb.hex"
+    python3 -IB "$H/gen_fast.py" "$mb" > "z2-$mb.hex"
     # Internal cpucfg: 68020 Max, 68EC030, full 68030.
     for model in 3 6 2; do
         fast/vfast +rom=z2-$mb.hex +cpu=$model +mb=$mb
@@ -30,7 +30,7 @@ done
 # Compare the same PIO transfer with DRQ sent before and after the
 # payload. Exercise the real early DRQ path with DDR waitrequest too.
 for mb in 4 8; do
-    python3 -I "$H/gen_fast.py" "$mb" --long > "long-$mb.hex"
+    python3 -IB "$H/gen_fast.py" "$mb" --long > "long-$mb.hex"
     for model in 3 6; do
         for rom in z2 long; do
             args=(+rom="$rom-$mb.hex" +cpu="$model" +mb="$mb" +first=250 +gap=44)
@@ -40,7 +40,7 @@ for mb in 4 8; do
         done
     done
     # Fill the entire IDE buffer twice with a long pause after each DRQ.
-    python3 -I "$H/gen_fast.py" "$mb" --multi --long > "multi-$mb.hex"
+    python3 -IB "$H/gen_fast.py" "$mb" --multi --long > "multi-$mb.hex"
     for model in 3 6; do
         fast/vfast +rom="multi-$mb.hex" +cpu="$model" +mb="$mb" +multi +stream +stress +first=28000 +gap=9
     done

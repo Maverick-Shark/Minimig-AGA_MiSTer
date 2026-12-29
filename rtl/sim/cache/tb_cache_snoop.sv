@@ -1,7 +1,7 @@
 
 `timescale 1ns/1ps
 
-module tb_cache_snoop;
+module tb_cache_snoop #(parameter LINE_TAKE = 0);
 
   reg         clk = 0;
   reg         rst = 1;
@@ -39,7 +39,7 @@ module tb_cache_snoop;
 
   always #5 clk = ~clk;
 
-  cpu_cache_new dut (
+  cpu_cache_new #(.LINE_TAKE(LINE_TAKE)) dut (
     .clk            (clk),
     .rst            (rst),
     .cpu_cache_ctrl (cpu_cache_ctrl),
@@ -62,7 +62,11 @@ module tb_cache_snoop;
     .snoop_act      (snoop_act),
     .snoop_adr      (snoop_adr),
     .snoop_dat_w    (snoop_dat_w),
-    .snoop_bs       (snoop_bs)
+    .snoop_bs       (snoop_bs),
+    .cpu_long       (1'b0),
+    .cpu_dat_w_lo   (16'd0),
+    .buf_ok         (1'b0),
+    .buf_dat        (64'd0)
   );
 
   reg [15:0] backing [0:65535];
@@ -224,6 +228,15 @@ module tb_cache_snoop;
     cpu_data_read(mkadr(8'hA0,2'd0), rd);
     check(rd, 16'h4444, "1b: snoop-updated valid line (write-through intact)");
 
+    // A hit before disabling the cache must still see later DMA writes.
+    cpu_cache_ctrl <= 0;
+    repeat (4) @(posedge clk);
+    do_byte_snoop(mkadr(8'hA0,2'd0), 16'h0055, 2'b01, 0, 6);
+    cpu_cache_ctrl <= 1;
+    repeat (4) @(posedge clk);
+    cpu_data_read(mkadr(8'hA0,2'd0), rd);
+    check(rd, 16'h4455, "snoop with cache disabled");
+
     backing[{8'hB0,2'd0}] = 16'h5555;
     backing[{8'hB0,2'd1}] = 16'h00C1;
     backing[{8'hB0,2'd2}] = 16'h00C2;
@@ -321,6 +334,7 @@ module tb_cache_snoop;
     end
     $display("Stage 6 done (byte-write-during-fill).");
 
+    errs = errs + race_fails;
     if (errs == 0) $display("RUN: PASS (basic checks)");
     else           $display("RUN: FAIL (%0d basic errors)", errs);
     $finish;
