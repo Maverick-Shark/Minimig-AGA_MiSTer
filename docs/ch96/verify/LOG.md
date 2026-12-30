@@ -1,6 +1,6 @@
 # Verification log
 
-Definitions and rules: [`../ROADMAP.md`](../ROADMAP.md) section 4. A step is DONE only when its V1, V2 and V3 all show
+Definitions and rules: [`../ROADMAP.md`](../ROADMAP.md). A step is DONE only when its V1, V2 and V3 all show
 PASS, each on a commit that contains the step's changes. Rows are appended, never rewritten; a failed or superseded
 row stays. Each row names the commit the check ran on, and this file is committed after the commit it describes.
 
@@ -57,3 +57,15 @@ until the files they check exist (see the `(new)` markers in the roadmap).
 | 1 | PASS (52 checks on `55540b4`) | PASS (CI on `01b9a93`) | PARTIAL on `55540b4` code (Minimig menu shows; LEDs not reported); earlier FAIL on `de985aa` (no OSD) and on `7048d89` (no core menu); extra [REV] rounds 1 and 2 answered (neither covers `55540b4`) | OPEN |
 | 2 | PASS (41 checks on `32f53ff`) | PASS (CI and simulation on `32f53ff`) | not run | OPEN: needs the board check |
 | 3 to 13 | not run | not run | not run | OPEN |
+
+## Roadmap of 2026-12-29: teiram's design (branch `ch96-teiram`)
+
+Step numbers below are those of the new roadmap; the tables above belong to the first one (branch `ch96`).
+
+| Date | Step | Check | Command or job | Commit | Result | Notes |
+|---|---|---|---|---|---|---|
+| 2026-12-29 | 2 | V1 static [CI] | `check_ch96_project.py`, job `static` | `d8a2978` | PASS | 179 checks, 0 failed; four deliberate breakages of a working copy were all detected |
+| 2026-12-29 | 2 | V2 dynamic [SIM] | job `sim-system` | `d8a2978` | PASS | CPU access grants (8 runs) and chip RAM on PSRAM models (8 runs, same bus, video and audio as stock memory) |
+| 2026-12-29 | 2 | V2 dynamic [SIM] | job `sim-lookahead` | `d8a2978` | PASS against teiram's tree | 5 of 6 runs clean; one run has 3 mismatches, all after VHPOSW writes, identical on `745310f` (the gap his README documents) |
+| 2026-12-29 | 2 | V2 dynamic [QRT] | jobs `build`, `de10-map` (Quartus 17.0) | `d8a2978` | PASS compile; timing missed (Step 4) | worst setup: seed 6 -0.428, seed 1 -0.178, seed 3 -0.028 ns; hold at least +0.116 ns; DE10-Nano synthesis passes |
+| | 2 | V3 independent [HW] | your board | | not run | |
