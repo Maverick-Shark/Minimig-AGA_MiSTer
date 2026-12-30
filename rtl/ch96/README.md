@@ -6,7 +6,7 @@ uses [Manuel Teira's work at 745310f](https://github.com/teiram/Minimig-AGA_MiST
 Teira's [Chameleon96 template](../../template) is a submodule. The fan's PWM control comes with it: set
 `CH96_FAN_FREQ` and `CH96_FAN_DUTY` in `MiSTer.ini` (50 Hz and 50 % by default).
 
-**Everything here was tested in simulation. It has not been on a board yet.**
+**Everything here was tested in simulation, and the build meets its timing checks. It has not been on a board yet.**
 
 It needs the PSRAM add-on with two APS6404L, a Chameleon96 Main from 26 December 2026 or later (older ones
 use addresses beyond the board's 512 MB) and a board image that leaves the upper 256 MB to the FPGA.
@@ -53,11 +53,15 @@ These faults are real in the design. How often they strike on a board is not kno
 * **Hard disk: two reads in a row could return the same word twice** (68020 Max and 68EC020, also in the
   MiSTer core). The usual copy loops store each word before they read the next, and were never affected.
   Every access now ends before the next one starts.
-* **A slow build could find the wrong CPU clock edge.** Quartus now checks this path (it has 4 ns to spare).
-* **The late path between the DDR3 users.** Fast RAM, ROM, RTG, drive sounds and Ethernet share the DDR3 port
-  through a chain of arbiters. The port's wait signal ran through all of them and then through an adder, and
-  missed 113.5 MHz by 0.8 ns in the first 17.1 build of this branch. It is shorter now. A formal proof (Yosys)
-  shows that the arbiter does the same as before.
+* **A slow build could find the wrong CPU clock edge.** Quartus now checks this path (it has 4.5 ns to spare).
+* **Late paths at 113.5 MHz.** Fast RAM, ROM, RTG, drive sounds and Ethernet share the DDR3 port through a
+  chain of arbiters. The port's wait signal ran through all of them and then through an adder, and missed the
+  clock by 0.8 ns in the first 17.1 build of this branch. It is shorter now, and so is the acknowledge of the
+  Fast RAM cache. Formal proofs (Yosys) show that both do the same as before.
+* **Every day gave another fit.** The build date is part of the text that Main reads, and that text was made of
+  logic cells. The same source could pass its timing on one day and miss it on the next. The text is in a block
+  RAM now, so only its contents change: builds dated 30 December 2026 and 5 January 2027 have exactly the same
+  timing.
 
 ## Memory
 
@@ -192,18 +196,33 @@ word separately for the next half slot. Settings beyond C=5 are unverified.
    even though Quartus has written it. Change `SEED` in `Minimig_ch96.qsf` and compile again.
 4. The result is `output_files/Minimig_ch96.rbf`.
 
-The PSRAM pins are HPS loan I/O, which Quartus does not time. In the 17.1 build CE# and the data reach them
-about 1.0 to 1.6 ns after SCLK in the fast corner and 2.1 to 3.1 ns in the slow one. The data sheet asks for
-2 to 3 ns of hold, so this is on the short side in a fast, cold chip. Launching half a clock later would
-leave only 0.6 to 2.6 ns of setup, which is no better, so it stays as the template has it.
+With 17.1.0 Build 590 (Lite) and the `SEED` in the project the tightest path has 0.33 ns to spare at 113.5 MHz,
+over all eight corners from -40 to 100 °C. The build takes 81 % of the logic and 61 % of the block RAM. `SEED` 7
+passes as well, 2 misses by 0.3 ns.
+
+The PSRAM pins are HPS loan I/O, which Quartus does not time. In this build CE# and the data reach them 0.9 to
+1.8 ns after SCLK in the fast corner and 1.9 to 3.6 ns in the slow one. The data sheet asks for 2 to 3 ns of
+hold, so this is on the short side in a fast, cold chip. Launching half a clock later would leave 0 to 2.6 ns of
+setup, which is no better, so it stays as the template has it. If the board test below finds errors in Chip RAM,
+the next thing to try is an SCLK from a PLL output of its own, about 1 ns earlier.
 
 ## Check it on the board
 
 1. The PSRAM first: [PSRAMTest](https://github.com/shaeon/PSRAMTest_MiSTer_ch96) at 142 MHz should run for
    some minutes with 0 errors. If it does not, no Minimig build can be stable on that module.
-2. Boot as 68EC020 with 2 MB, then the same disk as 68020 Max, 68EC030 and 68030, then 4 and 8 MB.
-3. Note the number in the red box. The first half is the alert, the second the task: `80000003` address
+2. The board test, which needs no AmigaOS: copy `boardtest.rom` to `games/Amiga`, select it as the ROM in the
+   Amiga menu and set 2 MB of Chip RAM. It checks ROM, Fast RAM, Chip RAM and the caches, then runs random
+   programs, over and over. The screen is blue during the first pass (some seconds), then green, or red from the
+   first error on. Let it run for some minutes as 68EC020, 68020 Max, 68EC030 and 68030 with 2, 4 and 8 MB.
+   ch96_new up to 28 December fails line 4 as 68020 Max and line 5 as 68EC030 and 68030. A red screen on this
+   branch means that something goes wrong on the board that the simulation does not show. The numbers on it
+   say where.
+3. Boot as 68EC020 with 2 MB, then the same disk as 68020 Max, 68EC030 and 68030, then 4 and 8 MB.
+4. Note the number in the red box. The first half is the alert, the second the task: `80000003` address
    error, `80000004` illegal instruction, `8000000B` Line-F, `81000005` damaged memory list.
+
+`bash rtl/ch96/sim/board/run_board.sh boardtest.rom` makes the file. The random programs of the board test must
+leave the same results as in the simulation, which the script runs first.
 
 ## Tests with Verilator
 
