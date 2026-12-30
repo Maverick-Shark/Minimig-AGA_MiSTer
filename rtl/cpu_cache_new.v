@@ -34,7 +34,7 @@ module cpu_cache_new
   input             cpu_dr,         // cpu data read
   input      [15:0] cpu_dat_w,      // cpu write data
   output     [15:0] cpu_dat_r,      // cpu read data
-  output reg        cpu_ack,        // cpu acknowledge
+  output            cpu_ack,        // cpu acknowledge
 
   // writebuffer
   output reg        wb_en,          // writebuffer enable
@@ -361,12 +361,44 @@ always @(posedge clk) begin
 end
 assign cpu_ack_l = (cpu_sm_state == CPU_SM_WAIT) && long_candidate;
 
+// WAIT is entered only on a hit and left when cpu_cs drops. Reuse
+// that registered decision for hit acknowledgements. A fill can span
+// several states, so keep its independent first-beat acknowledgement.
+reg ack_q;
+`ifdef MINIMIG_RAM2
+assign cpu_ack = (cpu_sm_state == CPU_SM_WAIT) || ack_q;
+`else
+assign cpu_ack = ack_q;
+`endif
+always @(posedge clk) begin
+  if (rst || !cpu_cs) ack_q <= 1'b0;
+  else if (cpu_sm_state == CPU_SM_FILL1 && sdr_read_ack) ack_q <= 1'b1;
+`ifndef MINIMIG_RAM2
+  else if (cpu_sm_state == CPU_SM_READ && (i_hit || d_hit || ln_take)) ack_q <= 1'b1;
+`endif
+end
+
+`ifdef CHECK_CACHE_ACK
+// Shadow the previous sticky acknowledgement, including an aborted
+// read or a request dropped during a multi-beat fill.
+reg previous_ack;
+always @(posedge clk) begin
+  if (rst || !cpu_cs) previous_ack <= 1'b0;
+  else case (cpu_sm_state)
+    CPU_SM_READ:  if (i_hit || d_hit || ln_take) previous_ack <= 1'b1;
+    CPU_SM_FILL1: if (sdr_read_ack) previous_ack <= 1'b1;
+    default: ;
+  endcase
+end
+always @(negedge clk) if (!rst && cpu_ack !== previous_ack)
+  $fatal(1, "cache acknowledgement changed at state %0d", cpu_sm_state);
+`endif
+
 // cpu side state machine
 always @ (posedge clk) begin
   if (rst) begin
     fill              <= 1'b0;
     wb_en             <= 1'b0;
-    cpu_ack           <= 1'b0;
     cpu_sm_long       <= 1'b0;
     cpu_sm_w2         <= 1'b0;
     cpu_sm_state      <= CPU_SM_INIT;
@@ -476,15 +508,12 @@ always @ (posedge clk) begin
         end else if (i_hit) begin
           // data is already in instruction cache way 0
           // data is already in instruction cache way 1
-          cpu_ack <= 1'b1;
           cpu_sm_itag_we <= 1'b1;
           cpu_sm_state <= CPU_SM_WAIT;
         end else if (d_hit) begin
-          cpu_ack <= 1'b1;
           cpu_sm_dtag_we <= 1'b1;
           cpu_sm_state <= CPU_SM_WAIT;
         end else if (ln_take) begin
-          cpu_ack   <= 1'b1;
           buf_take  <= 1'b1;
           cpu_sm_dtag_we   <= 1'b1;
           cpu_sm_dline0_we <=  dtag_lru;
@@ -512,7 +541,6 @@ always @ (posedge clk) begin
 `ifdef MISTER_CHAMELEON96
           use_data_way <= 1'b0;
 `endif
-          cpu_ack <= 1'b1;
           if (cache_inhibit || (!cpu_ir && !cc_den)) begin
             fill_active  <= 1'b0;
             cpu_sm_state <= CPU_SM_FILLW;
@@ -611,8 +639,6 @@ always @ (posedge clk) begin
     if (fill_active && snoop_act
         && (snoop_adr[10:3] == fill_idx) && (snoop_adr[28:11] == fill_tag))
       fill_snooped <= 1'b1;
-    // when CPU lowers its request signal, lower ack too
-    if (!cpu_cs) cpu_ack <= 1'b0;
   end
 end
 

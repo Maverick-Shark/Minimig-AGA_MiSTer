@@ -16,7 +16,7 @@ if [[ $ADF == 1 ]]; then
     FLOPPY=(paula_floppy.v ddram_ctrl.v cpu_cache_new.v A2065/a2065_ddram_arbiter.v sim/system/ddr3_model.sv)
 fi
 if [[ ${RAM2:-0} == 1 ]]; then
-    DEFS="$DEFS -DTEST_RAM2"
+    DEFS="$DEFS -DTEST_RAM2 -DMINIMIG_RAM2 -DCHECK_CACHE_ACK"
     FLOPPY+=(ch96/ram2/ram2_chip.sv ch96/ram2/ram2_port.sv)
     if [[ $ADF != 1 ]]; then FLOPPY+=(sim/system/ddr3_model.sv); fi
 fi

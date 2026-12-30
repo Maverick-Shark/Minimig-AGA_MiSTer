@@ -53,6 +53,10 @@ the DDR interface alone does not increase the CPU clock or disk speed.
   ownership and stall behaviour. This shortens the return path through
   the two arbiters. The generated SDC adds placement margin for the CPU
   and DDR paths. The final timing analysis uses the same clocks and limits.
+* The Fast RAM cache acknowledges a hit from its existing registered WAIT
+  state. The first returned beat of a miss still sets a separate sticky
+  acknowledgement. With `RAM2=1`, the memory, Fast RAM and disk benches
+  also compare that signal with the previous logic every clock.
 
 ## Results on 06be3c4
 
@@ -104,6 +108,9 @@ stalls, palette and audio responses, and the overflow fallback. Append
 `+stress` for 16,384 randomized operations with variable response delays.
 The cold boot test runs through the pair and port 2 with 1,024 words by
 default. Set `FULL_CLEAR=1` for all 1,048,576 words and both guard words.
+
+Run `RAM2=1 bash rtl/ch96/sim/run_memory.sh` for the cache and RTG checks
+and `RAM2=1 bash rtl/ch96/sim/full/run_fast.sh` for the CPU and IDE tests.
 
 For the full model, first run `run_full.sh` with OUT as described in
 [the port notes](../README.md#build-and-verification), then run

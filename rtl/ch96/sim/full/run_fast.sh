@@ -4,11 +4,13 @@ set -eo pipefail
 H=$(cd "$(dirname "$0")" && pwd)
 cd "$H/../../.."
 O=${OUT:-$(mktemp -d)}
+cache_defs=()
+if [[ ${RAM2:-0} == 1 ]]; then cache_defs=(-DMINIMIG_RAM2 -DCHECK_CACHE_ACK); fi
 mkdir -p "$O/gh"
 source "$H/tg68.sh"
 o="$O"
 source ch96/sim/dpram.sh
-verilator --binary --timing -DMISTER_CHAMELEON96 --top-module tb_fast \
+verilator --binary --timing -DMISTER_CHAMELEON96 "${cache_defs[@]}" --top-module tb_fast \
     -j "${JOBS:-2}" -Wno-fatal -Wno-lint -Wno-style -Wno-MULTIDRIVEN -Wno-BLKANDNBLK \
     -I. -Itg68k --Mdir "$O/fast" -o vfast "$H/tb_fast.sv" \
     cpu_wrapper.v cpu_cycles.v memory_router.v gayle.v ide.v fx68k/*.sv "$O/tg68.v" \
