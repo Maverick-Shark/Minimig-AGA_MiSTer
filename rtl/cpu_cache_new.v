@@ -42,7 +42,7 @@ module cpu_cache_new
 
   // sdram
   input      [15:0] sdr_dat_r,      // sdram read data
-  output reg        sdr_read_req,   // sdram read request from cache
+  output            sdr_read_req,   // sdram read request from cache
   input             sdr_read_ack,   // sdram read acknowledge to cache
 
   // snoop
@@ -56,7 +56,7 @@ module cpu_cache_new
   input             cpu_long,
   input      [15:0] cpu_dat_w_lo,
   output reg [15:0] cpu_dat_hi,
-  output reg        cpu_ack_l,
+  output            cpu_ack_l,
   output reg        cache_init_done,
   output            cache_clear_pending
 );
@@ -346,10 +346,20 @@ wire  [3:0] rd_tw_op  = rd_i0 ? TW_I0 : rd_i1 ? TW_I1 : rd_d0 ? TW_D0 : rd_d1 ? 
 (* keep *) wire i_hit = rd_i0 | rd_i1;
 (* keep *) wire d_hit = rd_d0 | rd_d1;
 wire        ln_take   = LINE_TAKE && buf_ok_r && !snoop_act && !cpu_ir && cc_den && !cache_inhibit;
-(* keep *) wire rd_go = cpu_cs && !ln_take;
-(* keep *) wire req_next = (cpu_sm_state == CPU_SM_READ) ? rd_go && !i_hit && !d_hit : (cpu_sm_state == CPU_SM_FILL1) && !sdr_read_ack;
+// FILL1 starts on the miss edge and ends on the first beat. Use the
+// existing state register instead of duplicating the tag-to-miss path.
+assign sdr_read_req = (cpu_sm_state == CPU_SM_FILL1);
 
-always @ (posedge clk) sdr_read_req <= !rst && req_next;
+// Only WAIT acknowledges a hit. It already encodes a data or stream hit
+// when the instruction ways missed. Capture the width independently so
+// the data tags do not drive another priority mux on the same edge.
+reg long_candidate;
+always @(posedge clk) begin
+  if (rst) long_candidate <= 1'b0;
+  else if (cpu_sm_state == CPU_SM_READ)
+    long_candidate <= long_rd && !i_hit;
+end
+assign cpu_ack_l = (cpu_sm_state == CPU_SM_WAIT) && long_candidate;
 
 // cpu side state machine
 always @ (posedge clk) begin
@@ -357,7 +367,6 @@ always @ (posedge clk) begin
     fill              <= 1'b0;
     wb_en             <= 1'b0;
     cpu_ack           <= 1'b0;
-    cpu_ack_l         <= 1'b0;
     cpu_sm_long       <= 1'b0;
     cpu_sm_w2         <= 1'b0;
     cpu_sm_state      <= CPU_SM_INIT;
@@ -471,12 +480,10 @@ always @ (posedge clk) begin
           cpu_sm_itag_we <= 1'b1;
           cpu_sm_state <= CPU_SM_WAIT;
         end else if (d_hit) begin
-          cpu_ack_l  <= long_rd;
           cpu_ack <= 1'b1;
           cpu_sm_dtag_we <= 1'b1;
           cpu_sm_state <= CPU_SM_WAIT;
         end else if (ln_take) begin
-          cpu_ack_l  <= long_rd;
           cpu_ack   <= 1'b1;
           buf_take  <= 1'b1;
           cpu_sm_dtag_we   <= 1'b1;
@@ -606,7 +613,6 @@ always @ (posedge clk) begin
       fill_snooped <= 1'b1;
     // when CPU lowers its request signal, lower ack too
     if (!cpu_cs) cpu_ack <= 1'b0;
-    if (!cpu_cs) cpu_ack_l <= 1'b0;
   end
 end
 
