@@ -95,14 +95,20 @@ module a2065_ddram_arbiter #(
 
     wire [BURST_W-1:0] sel_burstcount = (sel == M0) ? m0_burstcount : m1_burstcount;
     wire               sel_read       = (sel == M0) ? m0_read       : m1_read;
-    wire               sel_write      = (sel == M0) ? m0_write      : m1_write;
 
-    // A beat is accepted whenever the slave takes a write, or a read command is
-    // issued. Read data comes back later and is counted by readdatavalid.
-    wire write_beat = sel_write && !s_waitrequest;
-    wire beat_done  = owner_is_read ? s_readdatavalid : write_beat;
-    wire [BURST_W:0] m0_more = (owner == M0 && owner_is_read && m0_read && !s_waitrequest)
-                             ? {1'b0, m0_burstcount} : {(BURST_W+1){1'b0}};
+    // The burst in flight. A beat is done when the slave takes a write, or when
+    // read data comes back (readdatavalid). Master 0 may issue its next read
+    // while the data of this one returns.
+    // waitrequest arrives late: it comes through every arbiter below this one,
+    // and those look at our own request first. So all sums and compares are made
+    // from registers, and waitrequest only chooses between them.
+    wire own_write = (owner == M0) ? m0_write : m1_write;
+    wire beat_done = owner_is_read ? s_readdatavalid : (own_write && !s_waitrequest);
+    wire m0_more   = owner_is_read && (owner == M0) && m0_read && !s_waitrequest;
+    wire [BURST_W:0] left_less = beats_left - 1'b1;
+    wire [BURST_W:0] left_more = beats_left + m0_burstcount - s_readdatavalid;
+    wire             left_0    = (beats_left == 0);
+    wire             left_1    = (beats_left == 1);
 
     always @(posedge clk or posedge rst) begin
         if (rst) begin
@@ -132,8 +138,9 @@ module a2065_ddram_arbiter #(
             end
         end
         else begin
-            beats_left <= beats_left + m0_more - beat_done;
-            if (beats_left + m0_more - beat_done == 0) busy <= 1'b0;
+            if (m0_more)        beats_left <= left_more;
+            else if (beat_done) beats_left <= left_less;
+            if (!m0_more && (beat_done ? left_1 : left_0)) busy <= 1'b0;
         end
     end
 
