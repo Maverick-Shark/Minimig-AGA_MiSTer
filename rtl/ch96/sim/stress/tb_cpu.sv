@@ -105,6 +105,17 @@ integer n_mov=0, n_ph=0, n_chg=0;
 reg started=0;
 reg [7:0] st_c=0;
 wire mov = rst_n && first && (x_now != x_old);
+// The request has to be off while the CPU signals move, or registers that sample them could disagree.
+// The end of the cache clear pulse is the one exception: only the edge detector behind it looks at it.
+wire mov_req = {x_now[$bits(x_t)-1:4], x_now.cc[2:0]} != {x_old[$bits(x_t)-1:4], x_old.cc[2:0]} || (x_now.cc[3] && !x_old.cc[3]);
+integer n_cs=0, n_clre=0;
+always @(posedge clk114) if (mov && started && ram_cs) begin
+	if (!mov_req) n_clre <= n_clre + 1;
+	else begin
+		n_cs <= n_cs + 1; n_err <= n_err + 1;
+		if (n_cs < 4) $display("request on while the CPU signals move, t=%0t: %h > %h", $time, x_old, x_now);
+	end
+end
 always @(posedge clk114) begin
 	if (!started) begin if (rst_n) st_c <= st_c + 1'd1; if (&st_c) started <= 1; end
 	if (rst_n && cyc_d != first && started) n_ph <= n_ph + 1;
