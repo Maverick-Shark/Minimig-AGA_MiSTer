@@ -98,7 +98,13 @@ module agnus_spritedma (
   input  [8:1] reg_address_in,    // register address inputs
   output   reg [8:1] reg_address_out,  // register address outputs
   input  [15:0] data_in,        // bus data in
-  output  [20:1] address_out      // chip address out
+  output  [20:1] address_out,     // chip address out
+  input   [8:1] pk_hpos,         // ch96 look-ahead: the next slot, valid while hpos[0]=0
+  input   pk_vbl,
+  input   pk_vblend,
+  output  pk_dma,
+  output  [20:1] pk_address,
+  output  [1:0] pk_fmode
 );
 
 
@@ -278,6 +284,20 @@ always @ (posedge clk) begin
       sprite[2:0] <= {hpos[5]^hpos[4],~hpos[4],hpos[3]};
   end
 end
+
+wire pk_wrpt = (reg_address_in[8:5]==SPRPTBASE_REG[8:5]) && (reg_address_in[4:2]==sprite);
+// VHPOSW can jump straight from evaluation into a sprite fetch. Forward
+// the pending update for a sprite still to be scanned in this half (0..3).
+// Once scanned, use the latched values, not the updated dmastate_mem.
+wire pk_eval = hpos[2:1] == 2'b01 && !sprite[2] && sprsel <= sprite;
+wire [15:4] pk_ctl = sprctl[sprite];
+wire pk_stop = pk_eval ? ({ecs & pk_ctl[6], pk_ctl[4], pk_ctl[15:8]} == vpos[9:0]) : sprvstop;
+wire pk_state = pk_eval ? (dmastate_mem[sprite] &&
+                !(fmode[15] && sprposh[sprite] && (vpos[0] != sprpos[sprite][8]))) : sprdmastate;
+assign pk_dma = enable && !pk_hpos[1] && (pk_vblend || (pk_stop && ~pk_vbl) || pk_state);
+assign pk_address[20:16] = (pk_wrpt && !reg_address_in[1]) ? data_in[4:0]  : sprpth[sprite];
+assign pk_address[15:1]  = (pk_wrpt &&  reg_address_in[1]) ? data_in[15:1] : sprptl[sprite];
+assign pk_fmode = (aga && (reg_address_in[8:1] == FMODE_REG[8:1])) ? data_in[3:2] : fmode[3:2];
 
 //generate reqdma signal
 always @ (*) begin

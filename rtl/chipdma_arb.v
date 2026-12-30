@@ -41,6 +41,9 @@ module chipdma_arb
 	input      [15:0] chip_in_rd,
 
 	input             z2ram_ena,
+`ifdef MISTER_CHAMELEON96
+	input       [1:0] z2ram_size, // 0/2/4/8 MiB
+`endif
 	input       [4:0] z3ram_base0,
 	input             z3ram_ena0,
 	input       [3:0] z3ram_base1,
@@ -155,6 +158,9 @@ memory_router u_router
 	.bootrom       (1'b0),
 	.cdtv_mode     (1'b0),
 	.z2ram_ena     (z2ram_ena),
+`ifdef MISTER_CHAMELEON96
+	.z2ram_size    (z2ram_size),
+`endif
 	.z3ram_base0   (z3ram_base0),
 	.z3ram_ena0    (z3ram_ena0),
 	.z3ram_base1   (z3ram_base1),

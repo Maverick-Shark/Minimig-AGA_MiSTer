@@ -74,7 +74,11 @@ module a2065_ddr3_mailbox (
     input  wire         avl_waitrequest
 );
 
+`ifdef MISTER_CHAMELEON96
+    localparam DDR3_BASE = 29'h033E0000;   // byte $19F00000: $1FF00000 is inside the scaler's buffers (Main must use the same)
+`else
     localparam DDR3_BASE = 29'h03FE0000;
+`endif
 
     localparam AV_CMD          = 29'h1000;
     /* Register writes are posted into a ring rather than a single slot, and

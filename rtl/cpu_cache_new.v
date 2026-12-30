@@ -33,7 +33,7 @@ module cpu_cache_new
   input             cpu_ir,         // cpu instruction read
   input             cpu_dr,         // cpu data read
   input      [15:0] cpu_dat_w,      // cpu write data
-  output reg [15:0] cpu_dat_r,      // cpu read data
+  output     [15:0] cpu_dat_r,      // cpu read data
   output reg        cpu_ack,        // cpu acknowledge
 
   // writebuffer
@@ -42,7 +42,7 @@ module cpu_cache_new
 
   // sdram
   input      [15:0] sdr_dat_r,      // sdram read data
-  output reg        sdr_read_req,   // sdram read request from cache
+  output            sdr_read_req,   // sdram read request from cache
   input             sdr_read_ack,   // sdram read acknowledge to cache
 
   // snoop
@@ -56,7 +56,7 @@ module cpu_cache_new
   input             cpu_long,
   input      [15:0] cpu_dat_w_lo,
   output reg [15:0] cpu_dat_hi,
-  output reg        cpu_ack_l,
+  output            cpu_ack_l,
   output reg        cache_init_done,
   output            cache_clear_pending
 );
@@ -291,25 +291,75 @@ assign cpu_adr_blk = cpu_adr[2:1];    // cache block address (inside cache row),
 assign cpu_adr_idx = cpu_adr[10:3];   // cache row address, 8 bits
 assign cpu_adr_tag = cpu_adr[28:11];  // tag, 18 bits
 
+`ifdef MISTER_CHAMELEON96
+// The synchronous tag RAM takes the index as IDLE accepts the read.
+// Capture its tag on that same edge so the READ hit mux sees the
+// matching tag and RAM row without going back through the 68k decoder.
+(* preserve *) reg [16:0] lookup_tag;
+always @(posedge clk) lookup_tag <= cpu_adr_tag[16:0];
+
+// The same four hits in two levels of 6-input LUTs. Address bit 28 is left out: there is no second Zorro III
+// board, so it only tells Zorro II RAM (27..23 = 0) from chip RAM, which never comes through this cache here.
+function [5:0] hit6(input [16:0] a, input [16:0] t, input v, input en);
+	hit6 = {a[16:14] == t[16:14], a[13:11] == t[13:11], a[10:8] == t[10:8], a[7:5] == t[7:5], a[4:2] == t[4:2],
+	        (a[1:0] == t[1:0]) && v && en};
+endfunction
+(* keep *) wire [5:0] h_i0 = hit6(lookup_tag, itram_cpu_dat_r[16:0],  itram_cpu_dat_r[38], cc_en);
+(* keep *) wire [5:0] h_i1 = hit6(lookup_tag, itram_cpu_dat_r[34:18], itram_cpu_dat_r[37], cc_en);
+(* keep *) wire [5:0] h_d0 = hit6(lookup_tag, dtram_cpu_dat_r[16:0],  dtram_cpu_dat_r[38], cc_den);
+(* keep *) wire [5:0] h_d1 = hit6(lookup_tag, dtram_cpu_dat_r[34:18], dtram_cpu_dat_r[37], cc_den);
+wire rd_i0 = &h_i0;
+wire rd_i1 = &h_i1;
+wire rd_d0 = &h_d0;
+wire rd_d1 = &h_d1;
+`else
 wire rd_i0 = cc_en  && itag0_match && itag0_valid;
 wire rd_i1 = cc_en  && itag1_match && itag1_valid;
 wire rd_d0 = cc_den && dtag0_match && dtag0_valid;
 wire rd_d1 = cc_den && dtag1_match && dtag1_valid;
+`endif
+reg [15:0] cpu_dat_q;
+`ifdef MISTER_CHAMELEON96
+// Keep one mux after the registers so a data tag match does not have
+// to traverse the instruction, data and stream-buffer priority chain.
+// Sample both choices with the ack. The data way is selected only on
+// a data hit without an instruction hit. A fill always uses cpu_dat_q.
+(* preserve *) reg [15:0] data_way_q;
+(* preserve *) reg use_data_way;
+wire [15:0] data_way = rd_d0 ? (long_rd ? ddram0_cpu_dat_lo : ddram0_cpu_dat_r) :
+                                (long_rd ? ddram1_cpu_dat_lo : ddram1_cpu_dat_r);
+wire [15:0] rd_dat    = rd_i0 ? idram0_cpu_dat_r :
+                        rd_i1 ? idram1_cpu_dat_r :
+                                (long_rd ? buf_word_lo : buf_word);
+assign cpu_dat_r = use_data_way ? data_way_q : cpu_dat_q;
+`else
+assign cpu_dat_r = cpu_dat_q;
 wire [15:0] rd_dat    = rd_i0 ? idram0_cpu_dat_r :
                         rd_i1 ? idram1_cpu_dat_r :
                         rd_d0 ? (long_rd ? ddram0_cpu_dat_lo : ddram0_cpu_dat_r) :
                         rd_d1 ? (long_rd ? ddram1_cpu_dat_lo : ddram1_cpu_dat_r) :
                                 (long_rd ? buf_word_lo : buf_word);
+`endif
 wire        wr_i2     = LINE_TAKE && cpu_long && ((itag0_match && itag0_valid) || (itag1_match && itag1_valid));
 wire [15:0] rd_dat_hi = rd_d0 ? ddram0_cpu_dat_r : rd_d1 ? ddram1_cpu_dat_r : buf_word;
 wire  [3:0] rd_tw_op  = rd_i0 ? TW_I0 : rd_i1 ? TW_I1 : rd_d0 ? TW_D0 : rd_d1 ? TW_D1 : dtag_lru ? TW_DF0 : TW_DF1;
 (* keep *) wire i_hit = rd_i0 | rd_i1;
 (* keep *) wire d_hit = rd_d0 | rd_d1;
 wire        ln_take   = LINE_TAKE && buf_ok_r && !snoop_act && !cpu_ir && cc_den && !cache_inhibit;
-(* keep *) wire rd_go = cpu_cs && !ln_take;
-(* keep *) wire req_next = (cpu_sm_state == CPU_SM_READ) ? rd_go && !i_hit && !d_hit : (cpu_sm_state == CPU_SM_FILL1) && !sdr_read_ack;
+// FILL1 starts on the miss edge and ends on the first beat. Use the
+// existing state register instead of duplicating the tag-to-miss path.
+assign sdr_read_req = (cpu_sm_state == CPU_SM_FILL1);
 
-always @ (posedge clk) sdr_read_req <= !rst && req_next;
+// Only WAIT acknowledges a hit. It already encodes a data or stream hit
+// when the instruction ways missed. Capture the width independently so
+// the data tags do not drive another priority mux on the same edge.
+reg long_candidate;
+always @(posedge clk) begin
+  if (rst) long_candidate <= 1'b0;
+  else if (cpu_sm_state == CPU_SM_READ)
+    long_candidate <= long_rd && !i_hit;
+end
+assign cpu_ack_l = (cpu_sm_state == CPU_SM_WAIT) && long_candidate;
 
 // cpu side state machine
 always @ (posedge clk) begin
@@ -317,7 +367,6 @@ always @ (posedge clk) begin
     fill              <= 1'b0;
     wb_en             <= 1'b0;
     cpu_ack           <= 1'b0;
-    cpu_ack_l         <= 1'b0;
     cpu_sm_long       <= 1'b0;
     cpu_sm_w2         <= 1'b0;
     cpu_sm_state      <= CPU_SM_INIT;
@@ -381,8 +430,11 @@ always @ (posedge clk) begin
         cpu_sm_adr <= {cpu_adr_idx, cpu_adr_blk};
         cpu_sm_iram0_we <= itag0_match && itag0_valid /*&& !cc_fr*/;
         cpu_sm_iram1_we <= itag1_match && itag1_valid /*&& !cc_fr*/;
-        cpu_sm_dram0_we <= dtag0_match && dtag0_valid && cc_den /*&& !cc_fr*/;
-        cpu_sm_dram1_we <= dtag1_match && dtag1_valid && cc_den /*&& !cc_fr*/;
+        // A disabled cache can still contain valid data lines. Keep them
+        // coherent with CPU stores so a later instruction fetch cannot hit
+        // old code through the data way when caching is re-enabled.
+        cpu_sm_dram0_we <= dtag0_match && dtag0_valid;
+        cpu_sm_dram1_we <= dtag1_match && dtag1_valid;
         cpu_sm_long       <= LINE_TAKE && cpu_long;
         cpu_sm_mem_dat_lo <= cpu_dat_w_lo;
         cpu_sm_i0l        <= itag0_match && itag0_valid;
@@ -411,7 +463,11 @@ always @ (posedge clk) begin
         tw_i   <= itram_cpu_dat_r;
         tw_d   <= dtram_cpu_dat_r;
         tw_tag <= cpu_adr_tag;
-        cpu_dat_r  <= rd_dat;
+        cpu_dat_q  <= rd_dat;
+`ifdef MISTER_CHAMELEON96
+        data_way_q <= data_way;
+        use_data_way <= d_hit && !i_hit;
+`endif
         cpu_dat_hi <= rd_dat_hi;
         tw_op      <= rd_tw_op;
         // on hit update LRU flag in tag memory
@@ -424,12 +480,10 @@ always @ (posedge clk) begin
           cpu_sm_itag_we <= 1'b1;
           cpu_sm_state <= CPU_SM_WAIT;
         end else if (d_hit) begin
-          cpu_ack_l  <= long_rd;
           cpu_ack <= 1'b1;
           cpu_sm_dtag_we <= 1'b1;
           cpu_sm_state <= CPU_SM_WAIT;
         end else if (ln_take) begin
-          cpu_ack_l  <= long_rd;
           cpu_ack   <= 1'b1;
           buf_take  <= 1'b1;
           cpu_sm_dtag_we   <= 1'b1;
@@ -454,7 +508,10 @@ always @ (posedge clk) begin
         cpu_sm_adr <= cpu_adr[10:1]; 
         if (sdr_read_ack) begin
           // read data to cpu
-          cpu_dat_r <= sdr_dat_r;
+          cpu_dat_q <= sdr_dat_r;
+`ifdef MISTER_CHAMELEON96
+          use_data_way <= 1'b0;
+`endif
           cpu_ack <= 1'b1;
           if (cache_inhibit || (!cpu_ir && !cc_den)) begin
             fill_active  <= 1'b0;
@@ -556,7 +613,6 @@ always @ (posedge clk) begin
       fill_snooped <= 1'b1;
     // when CPU lowers its request signal, lower ack too
     if (!cpu_cs) cpu_ack <= 1'b0;
-    if (!cpu_cs) cpu_ack_l <= 1'b0;
   end
 end
 
@@ -626,8 +682,8 @@ always @ (posedge clk) begin
         sdr_sm_mem_dat_w <= snoop_dat_w;
         sdr_sm_iram0_we <= sdr_itag0_match && sdr_itag0_valid;
         sdr_sm_iram1_we <= sdr_itag1_match && sdr_itag1_valid;
-        sdr_sm_dram0_we <= sdr_dtag0_match && sdr_dtag0_valid && cc_den;
-        sdr_sm_dram1_we <= sdr_dtag1_match && sdr_dtag1_valid && cc_den;
+        sdr_sm_dram0_we <= sdr_dtag0_match && sdr_dtag0_valid;
+        sdr_sm_dram1_we <= sdr_dtag1_match && sdr_dtag1_valid;
         sdr_sm_state <= SDR_SM_IDLE;
       end
       default: sdr_sm_state <= SDR_SM_INIT0;

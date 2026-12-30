@@ -1,6 +1,10 @@
 module tb_rtg_blit;
 
+`ifdef MISTER_CHAMELEON96
+localparam [28:0] DDR_BASE = 29'h03200000;
+`else
 localparam [28:0] DDR_BASE = 29'h04e00000;
+`endif
 localparam MEM_SIZE = 262144;
 
 reg clk = 1'b0;

@@ -159,19 +159,52 @@ reg   [1:0] stg_b;
 reg        write_ena;
 wire        wq_pop;
 
-wire [15:0] w_dat  = ramshared ? {cpuWR[7:0],cpuWR[15:8]} : cpuWR;
-wire  [1:0] w_be   = ramshared ? ~{cpuL, cpuU} : ~{cpuU, cpuL};
-wire        w_new  = ramsel && (cpustate == 3) && (cache_ack | cache_idle) && ~write_ena;
+// Keep the TG68K register file and address decoder out of the queue's
+// compare, merge and byte-enable logic. Sample the whole request together
+// as the cache looks up its tags. A normal write completes on the same
+// 114 MHz edge as a cache hit, before the next 28 MHz CPU edge.
+`ifdef MISTER_CHAMELEON96
+(* preserve *) reg [28:1] w_addr;
+(* preserve *) reg [15:0] w_dat, w_dat_lo;
+(* preserve *) reg  [1:0] w_be;
+(* preserve *) reg        w_long, w_pair, w_write, w_selected, w_allowed;
+always @(posedge sysclk) begin
+	w_addr     <= cpuAddr;
+	w_dat      <= ramshared ? {cpuWR[7:0],cpuWR[15:8]} : cpuWR;
+	w_dat_lo   <= cpuWR_lo;
+	w_be       <= ramshared ? ~{cpuL, cpuU} : ~{cpuU, cpuL};
+	w_long     <= cpuLong && !ramshared;
+	w_pair     <= cpuLong1 && !ramshared;
+	w_write    <= cpustate == 3;
+	w_allowed  <= cache_ack | cache_idle;
+	w_selected <= reset_n && cache_rst && ramsel;
+end
+// A stall holds the CPU request stable. Drop a cancelled request and
+// retire write_ena on the original deselect edge, also on back-to-back writes.
+wire w_sel = w_selected && ramsel;
+`else
+wire [28:1] w_addr = cpuAddr;
+wire [15:0] w_dat = ramshared ? {cpuWR[7:0],cpuWR[15:8]} : cpuWR;
+wire [15:0] w_dat_lo = cpuWR_lo;
+wire  [1:0] w_be = ramshared ? ~{cpuL, cpuU} : ~{cpuU, cpuL};
+wire w_long = cpuLong && !ramshared;
+wire w_pair = cpuLong1 && !ramshared;
+wire w_write = cpustate == 3;
+wire w_allowed = cache_ack | cache_idle;
+wire w_sel = ramsel;
+`endif
+
+wire        w_new  = w_sel && w_write && w_allowed && ~write_ena;
 wire        w_room = (wq_n != WQN);
-wire        w_lo   = stg_v && (cpuAddr[28:2] == stg_a) && cpuAddr[1];
-wire        w_hi   = ~stg_v && cpuLong && ~cpuAddr[1] && ~ramshared;
-wire        w_l1n  = ~stg_v && cpuLong1 && ~cpuAddr[1] && ~ramshared;
-wire        stg_fl = stg_v && ramsel && ~write_ena && ~((cpustate == 3) && (cpuAddr[28:2] == stg_a) && cpuAddr[1]);
-wire [28:2] q_pa   = stg_v ? stg_a : cpuAddr[28:2];
-wire [15:0] q_pdh  = stg_v ? stg_d : cpuAddr[1] ? 16'd0 : w_dat;
-wire [15:0] q_pdl  = (stg_v | cpuAddr[1]) ? w_dat : cpuWR_lo;
-wire  [1:0] q_pbh  = stg_v ? stg_b : cpuAddr[1] ? 2'b00 : w_be;
-wire  [1:0] q_pbl  = stg_v ? (stg_fl ? 2'b00 : w_be) : cpuAddr[1] ? w_be : w_l1n ? 2'b11 : 2'b00;
+wire        w_lo   = stg_v && (w_addr[28:2] == stg_a) && w_addr[1];
+wire        w_hi   = ~stg_v && w_long && ~w_addr[1];
+wire        w_l1n  = ~stg_v && w_pair && ~w_addr[1];
+wire        stg_fl = stg_v && w_sel && ~write_ena && ~(w_write && w_lo);
+wire [28:2] q_pa   = stg_v ? stg_a : w_addr[28:2];
+wire [15:0] q_pdh  = stg_v ? stg_d : w_addr[1] ? 16'd0 : w_dat;
+wire [15:0] q_pdl  = (stg_v | w_addr[1]) ? w_dat : w_dat_lo;
+wire  [1:0] q_pbh  = stg_v ? stg_b : w_addr[1] ? 2'b00 : w_be;
+wire  [1:0] q_pbl  = stg_v ? (stg_fl ? 2'b00 : w_be) : w_addr[1] ? w_be : w_l1n ? 2'b11 : 2'b00;
 
 wire [28:2] wh_a  = wq_a[wq_h];
 wire [15:0] wh_dh = wq_dh[wq_h];
@@ -225,7 +258,7 @@ always @ (posedge sysclk) begin
 			end
 			else if(w_hi) begin
 				stg_v     <= 1;
-				stg_a     <= cpuAddr[28:2];
+				stg_a     <= w_addr[28:2];
 				stg_d     <= w_dat;
 				stg_b     <= w_be;
 				write_ena <= 1;
@@ -525,7 +558,18 @@ endfunction
 wire       st0     = (state == 3'd0);
 wire       dw_sel  = st0 & ~dma_write_ack & dma_write_req & ~wr_first;
 wire       dr_sel  = st0 & ~dw_sel & ~dma_read_ack & dma_read_req & ~dma_read_in_flight & ~wr_first;
-wire       next_sel = st0 & ~dw_sel & ~dr_sel & ~cache_req & strm_on & ~sc_wait & ~sc_v & ~m2_req;
+`ifdef MISTER_CHAMELEON96
+// Translation is not linear across aperture boundaries. In particular a
+// descending miss at the first Z3 word must not start a two-beat burst in
+// the shared window. Register the boundary checks alongside cpu_up/cpu_dn.
+reg last_in_page;
+wire prefetch_up = ~ramshared && !last_in_page;
+wire stream_ok = nx_a[28:23] == sb_last[28:23];
+`else
+wire prefetch_up = ~ramshared;
+wire stream_ok = 1'b1;
+`endif
+wire       next_sel = stream_ok & st0 & ~dw_sel & ~dr_sel & ~cache_req & strm_on & ~sc_wait & ~sc_v & ~m2_req;
 wire       rd_1st  = cache_req & ~wq_line_r;
 wire       rd_sel0 = st0 & ~dw_sel & ~dr_sel & rd_1st;
 wire       wq_sel  = st0 & ~dw_sel & ~dr_sel & ~rd_sel0 & ~next_sel & (wq_n != 0);
@@ -540,7 +584,12 @@ always @(posedge sysclk) begin
 	sb_on_cpu     <= (sb_a == cpuAddr[28:3]);
 	cpu_up        <= cpuAddr[28:3] + 1'd1;
 	cpu_dn        <= cpuAddr[28:3] - 1'd1;
+`ifdef MISTER_CHAMELEON96
+	cpu_below_sb  <= (cpuAddr[28:3] == sb_last - 1'd1) && |cpuAddr[22:3];
+	last_in_page  <= &cpuAddr[22:3];
+`else
 	cpu_below_sb  <= (cpuAddr[28:3] == sb_last - 1'd1);
+`endif
 	cpu_up2       <= cpuAddr[28:3] + 2'd2;
 	cpu_dn2       <= cpuAddr[28:3] - 2'd2;
 end
@@ -574,7 +623,13 @@ always @ (posedge sysclk) begin
 		ram_we  <= 0;
 		ram_rd  <= 0;
 	end
-	if(~(ram_rd | ram_we) | ~ram_busy) ram_addr <= {3'b001, ra_next};
+	if(~(ram_rd | ram_we) | ~ram_busy)
+`ifdef MISTER_CHAMELEON96
+		// byte $10000000-$17FFFFFF Zorro III (27 = 1), $18000000 Zorro II, $18800000 Kickstart, $19000000 RTG, $19800000 shared
+		ram_addr <= {4'b0001, ~ra_next[27], ra_next[27] ? ra_next[26:25] : 2'b00, ra_next[27] ? ra_next[24:23] : (ra_next[24:23] & {2{ra_next[26]}}), ra_next[22:3]};
+`else
+		ram_addr <= {3'b001, ra_next};
+`endif
 
 	if(~reset_n) begin
 		state         <= 0;
@@ -646,7 +701,7 @@ always @ (posedge sysclk) begin
 							ddr_swap   <= 0;
 							e_take      = 1;
 							strm_on    <= 1;
-							if(~ram_busy && ~m2_req) begin
+							if(stream_ok && ~ram_busy && ~m2_req) begin
 								ram_be   <= 8'hFF;
 								ram_bcnt <= 8'd1;
 								ram_rd   <= 1;
@@ -669,8 +724,8 @@ always @ (posedge sysclk) begin
 									sb_up    <= 0;
 								end
 								else begin
-									ram_bcnt <= ramshared ? 8'd1 : 8'd2;
-									e_rs_w    = ~ramshared;
+									ram_bcnt <= prefetch_up ? 8'd2 : 8'd1;
+									e_rs_w    = prefetch_up;
 									sb_up    <= 1;
 								end
 								sb_last  <= cpuAddr[28:3];

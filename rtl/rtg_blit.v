@@ -99,7 +99,11 @@ localparam [5:0]
 	ST_VALIDATE_RANGE = 6'd44,
 	ST_VALIDATE_RESULT = 6'd45;
 
+`ifdef MISTER_CHAMELEON96
+localparam [28:0] RTG_DDR_WORD_BASE = 29'h03200000; // byte $19000000, same as FB_BASE
+`else
 localparam [28:0] RTG_DDR_WORD_BASE = 29'h04e00000;
+`endif
 localparam [23:0] RTG_DDR_BYTE_SIZE = 24'h800000;
 localparam [7:0] MAX_BURST = 8'd64;
 

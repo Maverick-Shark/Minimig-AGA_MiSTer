@@ -71,7 +71,8 @@ module agnus_copper
 	input 	[15:0] data_in,	    		// data bus input
 	input 	[8:1] reg_address_in,		// register address input
 	output 	reg [8:1] reg_address_out,	// register address output
-	output 	reg [20:1] address_out 		// chip address output
+	output 	reg [20:1] address_out,		// chip address output
+	output	pk_req						// ch96 look-ahead: reqdma of the next slot, valid while hpos[0]=0
 );
 
 // register names and adresses		
@@ -333,6 +334,11 @@ such a behaviour is caused by dma request pipelining in real Agnus
 */
 //--------------------------------------------------------------------------------------
     
+wire pk_cdang = (reg_address_in[8:1]==COPCON[8:1]) ? data_in[1] : cdang;
+wire pk_illegal = ir2[8:7]==2'b00 && !pk_cdang || ir2[8:6]==3'b000 && !ecs;
+assign pk_req = bus_ena & (copper_state==RESET || copper_state==FETCH1 ||
+                           copper_state==FETCH2 && !(!ir2[0] && pk_illegal));
+
 //generate dma request signal (reqdma)
 //copper only uses even cycles: hpos[1:0]==2'b01)
 //the last cycle of the short line is not usable by the copper

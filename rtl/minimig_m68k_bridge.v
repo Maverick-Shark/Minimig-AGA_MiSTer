@@ -62,6 +62,19 @@ module minimig_m68k_bridge
 	input  [15:0] data_in,       // internal data bus input
 	output        rd_cyc,        // early rd signal can be used to delay DTACK
 
+	// ch96 look-ahead: the chip/slow RAM access of the next half slot (cck=0), known
+	// from the start of the half slot before it (cck=1), where dbr decides who gets it
+	input         _pk_uds,       // byte lanes of the CPU cycle, valid from _as on
+	input         _pk_lds,
+	output        pk_go,
+	output        pk_rd,
+	output        pk_uds,
+	output        pk_lds,
+	output        pk_long,
+	output        cyc,           // a CPU or host bus cycle is in progress
+	output        cyc_rd,        // it is a read
+	output        cyc_l,         // and was already at the last 7 MHz edge: write data and lanes are valid
+
 	// UserIO interface
 	input         _cpu_reset,
 	input         cpu_halt,
@@ -168,6 +181,15 @@ assign hwr = enable & ~lr_w & ~l_uds;
 assign lwr = enable & ~lr_w & ~l_lds;
 assign long_en = enable & l_long;
 assign rd_cyc = ~l_as & lr_w;
+
+assign pk_go   = cck & ~l_as & _ta_n & dbs & ~dbr & ~vpa & ~nrdy;
+assign pk_rd   = lr_w;
+assign pk_uds  = !halt ? ~_pk_uds : host_bs[1];
+assign pk_lds  = !halt ? ~_pk_lds : host_bs[0];
+assign pk_long = l_long;
+assign cyc     = ~_as_and_cs;
+assign cyc_rd  = !halt ? r_w : !host_we;
+assign cyc_l   = ~_as_and_cs & ~l_as;
 
 //blitter slow down signalling, asserted whenever CPU is missing bus access to chip ram, slow ram and custom registers 
 assign bls = dbs & ~l_as & l_dtack;

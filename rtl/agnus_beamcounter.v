@@ -37,6 +37,9 @@ module agnus_beamcounter
 	input	     [15:0] data_in,        // bus data in
 	output reg [15:0] data_out,       // bus data out
 	input       [8:1] reg_address_in, // register address inputs
+	output      [8:1] pk_hpos,         // hpos[8:1] after the next clk7_en (ch96 look-ahead, valid while cck=0)
+	output            pk_vbl,          // vbl, vblend likewise
+	output            pk_vblend,
 	output reg  [8:0] hpos,           // horizontal beam counter (140ns)
 	output reg [10:0] vpos,           // vertical beam counter
 	output reg        _hsync,         // horizontal sync
@@ -298,6 +301,10 @@ end
 //                                                                                      //
 //--------------------------------------------------------------------------------------//
 
+assign pk_hpos = (reg_address_in[8:1]==VHPOSW[8:1]) ? data_in[7:0] : hpos[8:1];
+wire [10:0] pk_vpos = (reg_address_in[8:1]==VPOSW[8:1])  ? {data_in[2:0], vpos[7:0]} :
+                 (reg_address_in[8:1]==VHPOSW[8:1]) ? {vpos[10:8], data_in[15:8]} : vpos;
+
 //vertical counter increase
 reg vpos_inc; // increase vertical position counter
 always @(posedge clk) begin
@@ -437,6 +444,14 @@ assign vbl = (vpos <= vbstop);
 
 //vertical blanking end (last line)
 assign vblend = vpos==vbstop;
+// Predict the blanking limit at the same edge as the beam position.
+wire pk_beam_wr = ecs && reg_address_in[8:1] == BEAMCON0[8:1];
+wire pk_varvb = pk_beam_wr ? (data_in[12] && data_in[7]) : (varvben && varbeamen);
+wire pk_pal = pk_beam_wr ? data_in[5] : pal;
+wire [10:0] pk_stop_reg = (reg_address_in[8:1] == VBSTOP[8:1]) ? data_in[10:0] : vbstop_reg;
+wire [10:0] pk_stop = pk_varvb ? pk_stop_reg : pk_pal ? VBSTOP_PAL_VAL : VBSTOP_NTSC_VAL;
+assign pk_vbl = (pk_vpos <= pk_stop);
+assign pk_vblend = pk_vpos == pk_stop;
 
 //composite display blanking
 reg  [2:0] hbs_d, hbe_d;
