@@ -4,7 +4,9 @@
 * A register declared with an initial value inside an always block: Verilator repeats the initialisation on every
   pass, Quartus uses it once as the power-up value. The value is dropped (values other than 0 are reported).
 * A few registers are written with '=' in one clocked block and read in another. Quartus builds flip-flops, in
-  Verilator the result depends on the order of the blocks. They become '<='."""
+  Verilator the result depends on the order of the blocks. They become '<='.
+* video_mixer.sv declares the colours inside an unnamed generate block and uses them outside. Quartus finds them there,
+  Verilator takes nets of its own and the picture stays black. The declaration moves out of the block."""
 import os, re, sys
 
 ORDER = {'agnus_copper.v': 'copjmp1|copjmp2|strobe1|strobe2|strobe', 'paula_floppy_fifo.v': 'out', 'userio.v': 'joy1enable'}
@@ -18,6 +20,10 @@ for path in sys.argv[2:]:
     if names:
         text, n = re.subn(r'(?m)^((?:[^/\n]*?[\s;)])(?:%s))\s*=(?!=)' % names, r'\1 <=', text)
         if not n: sys.exit(f'sim_sources.py: {path} changed, check ORDER')
+    if os.path.basename(path) == 'video_mixer.sv':
+        text, n = re.subn(r'wire \[(?:7|DWIDTH):0\] ([RGB]_in) *=', r'assign \1 =', text)
+        if n != 6: sys.exit(f'sim_sources.py: {path} changed, check the colours')
+        text = text.replace('generate', 'wire [7:0] R_in, G_in, B_in;\ngenerate', 1)
     lines = text.split('\n')
     depth = 0
     inside = comment = False
