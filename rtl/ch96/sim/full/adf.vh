@@ -8,13 +8,15 @@
     wire [63:0] din, dout;
     wire [7:0] be, count;
     wire rprdy;
+    reg cyc_d = 0;
     always @(posedge clk114) begin
         cyc <= crst && !div[1:0];
+        cyc_d <= cyc;
         rpcs <= ~(rprdy & cyc & cpucfg[1]) & rpsel;
     end
     ddram_ctrl ram(
         .sysclk(clk114), .reset_n(!rst_ext), .cache_rst(crst), .cache_inhibit(1'b0),
-        .cpu_cache_ctrl(cacr), .dcache_sw_en(den),
+        .cpu_cache_ctrl(cacr), .dcache_sw_en(den), .cpu_settling(cyc_d),
         .DDRAM_BUSY(busy), .DDRAM_ADDR(address), .DDRAM_BURSTCNT(count),
         .DDRAM_DOUT(dout), .DDRAM_DOUT_READY(valid), .DDRAM_RD(re),
         .DDRAM_DIN(din), .DDRAM_BE(be), .DDRAM_WE(we_ddr),

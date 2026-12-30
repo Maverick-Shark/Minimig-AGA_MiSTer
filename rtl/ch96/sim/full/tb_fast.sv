@@ -11,7 +11,7 @@ module tb_fast;
             if (div[0]) sys = ~sys;
         end
     end
-    reg ph1 = 0, ph2 = 0, cyc = 0, cs = 0;
+    reg ph1 = 0, ph2 = 0, cyc = 0, cyc_d = 0, cs = 0;
     reg [4:0] model;
     reg [2:0] size;
     reg [15:0] rom [0:2047];
@@ -31,6 +31,7 @@ module tb_fast;
             ph2 <= div[3:2] == 0;
         end
         cs <= select_ram && !(ready && cyc);
+        cyc_d <= cyc;
     end
 
     // The IDE select and acknowledge follow fastchip.v. Drive the host
@@ -150,7 +151,7 @@ module tb_fast;
     wire [7:0] be, count;
     ddram_ctrl ram(
         .sysclk(clk), .reset_n(reset_n), .cache_rst(reset_n), .cache_inhibit(1'b0),
-        .cpu_cache_ctrl(cacr), .dcache_sw_en(den),
+        .cpu_cache_ctrl(cacr), .dcache_sw_en(den), .cpu_settling(cyc_d),
         .DDRAM_BUSY(busy || delayed), .DDRAM_ADDR(address), .DDRAM_BURSTCNT(count),
         .DDRAM_DOUT(dout), .DDRAM_DOUT_READY(valid), .DDRAM_RD(re),
         .DDRAM_DIN(din), .DDRAM_BE(be), .DDRAM_WE(we),

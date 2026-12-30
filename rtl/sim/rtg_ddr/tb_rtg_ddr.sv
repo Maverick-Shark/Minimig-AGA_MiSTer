@@ -56,6 +56,7 @@ ddram_ctrl dut
 	.cache_inhibit(1'b0),
 	.cpu_cache_ctrl(cpu_cache_ctrl),
 	.dcache_sw_en(1'b1),
+	.cpu_settling(1'b0),
 	.DDRAM_CLK(ddram_clk),
 	.DDRAM_BUSY(ddram_busy),
 	.DDRAM_BURSTCNT(ddram_burstcount),

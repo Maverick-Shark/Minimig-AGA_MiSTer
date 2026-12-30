@@ -147,7 +147,8 @@ cpu_cache_new cpu_cache
 	.cpu_long         (1'b0),
 	.cpu_dat_w_lo     (16'd0),
 	.cpu_dat_hi       (),
-	.cpu_ack_l        ()
+	.cpu_ack_l        (),
+	.cpu_settling     (1'b0)
 );
 
 reg cache_fill;

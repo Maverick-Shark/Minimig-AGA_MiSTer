@@ -29,6 +29,7 @@ module ddram_ctrl
 	input             cache_inhibit,
 	input       [3:0] cpu_cache_ctrl,
 	input             dcache_sw_en,
+	input             cpu_settling,   // high in the first sysclk cycle after a CPU clock edge
 
 	// DDR3    
 	output            DDRAM_CLK,
@@ -139,7 +140,8 @@ cpu_cache
 	.cpu_dat_hi       (cpuRD_hi),
 	.cpu_ack_l        (cache_hit_l),
 	.cache_init_done  (cache_init_done),
-	.cache_clear_pending (cache_clear_pending)
+	.cache_clear_pending (cache_clear_pending),
+	.cpu_settling     (cpu_settling)
 );
 
 // write buffer, enables CPU to continue while a write is in progress
@@ -613,7 +615,9 @@ always @ (posedge sysclk) begin
 	e_rs_a  = 0;
 	e_issue = 0;
 	e_drop  = 0;
-	if (blt_cache_clr)
+	// After a CPU reset the memory can have a new Kickstart: the cache is cleared
+	// then, and the lines read in advance have to go too.
+	if (blt_cache_clr || ~cache_rst)
 		e_drop = 1'b1;
 
 	cache_fill <= 0;

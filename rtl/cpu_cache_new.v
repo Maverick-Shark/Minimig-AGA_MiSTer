@@ -58,7 +58,10 @@ module cpu_cache_new
   output reg [15:0] cpu_dat_hi,
   output            cpu_ack_l,
   output reg        cache_init_done,
-  output            cache_clear_pending
+  output            cache_clear_pending,
+  // High in the clock after a CPU clock edge: the CPU signals may still be moving at the next edge of clk.
+  // The constraints give them two clocks.
+  input             cpu_settling
 );
 
 
@@ -242,7 +245,9 @@ localparam [3:0]
 	CPU_SM_FILLW = 4'd10,
 	CPU_SM_INVAL = 4'd11;
 
-assign cpu_idle = (cpu_sm_state == CPU_SM_IDLE);
+// IDLE takes a new access at this clock edge
+wire   cpu_take = (cpu_sm_state == CPU_SM_IDLE) && !cc_clr && cache_init_done && !cpu_settling;
+assign cpu_idle = cpu_take;
 
 // sdram-side state machine
 localparam [3:0]
@@ -402,25 +407,28 @@ always @ (posedge clk) begin
     case (cpu_sm_state)
       CPU_SM_INIT : begin
         // waiting for cache init
-        if (cache_init_done) begin
+        if (cache_init_done && !cc_clr) begin
           cpu_sm_state <= CPU_SM_IDLE;
         end else begin
           cpu_sm_state <= CPU_SM_INIT;
         end
       end
       CPU_SM_IDLE : begin
+        // A clear goes first. The other port of the tag RAMs writes zero to
+        // every entry then. A hit or a fill in that time also writes tags, and
+        // when both ports write one entry in the same clock the RAM keeps
+        // neither value but an unknown mix, which can be a valid wrong tag.
+        if (cc_clr || !cache_init_done) begin
+          cpu_sm_state <= CPU_SM_INIT;
         // waiting for CPU access
-        if (cpu_cs) begin
+        end else if (cpu_cs && cpu_take) begin
           if (cpu_we) begin
             cpu_sm_state <= CPU_SM_WRITE;
           end else begin
             cpu_sm_state <= CPU_SM_READ;
           end
         end else begin
-          if (cc_clr || !cache_init_done)
-            cpu_sm_state <= CPU_SM_INIT;
-          else
-            cpu_sm_state <= CPU_SM_IDLE;
+          cpu_sm_state <= CPU_SM_IDLE;
         end
       end
       CPU_SM_WRITE : begin
@@ -666,7 +674,8 @@ always @ (posedge clk) begin
         // wait for action
         cache_init_done <= 1'b1;
         sdr_sm_adr <= snoop_adr[10:1];
-        if (cc_clr) begin
+        // the CPU side has finished its last access and waits (see CPU_SM_IDLE)
+        if (cc_clr && (cpu_sm_state == CPU_SM_INIT)) begin
           sdr_sm_state <= SDR_SM_INIT0;
         end
         else if (snoop_act) begin
@@ -692,6 +701,11 @@ always @ (posedge clk) begin
 end
 
 
+// Block RAM can lose what it holds when its address moves at a clock edge, on reads too (Quartus message 176045).
+// Port A takes the address straight from the CPU, so it skips the edge where that is not stable yet. Writes keep
+// the port on: they use a register, or the address of an access that the CPU is still waiting for.
+wire porta_ena = !cpu_settling;
+
 //// instruction memories ////
 
 // instruction tag ram
@@ -713,6 +727,7 @@ assign sdr_itag1_valid  = itram_sdr_dat_r[37];
 
 dpram #(8,40) itram (
   .clock      (clk              ),
+  .enable_a   (porta_ena | itram_cpu_we),
   .address_a  (itram_cpu_adr    ),
   .wren_a     (itram_cpu_we     ),
   .data_a     (itram_cpu_dat_w  ),
@@ -735,6 +750,7 @@ assign idram0_sdr_dat_w = sdr_sm_mem_dat_w;
 
 dpram_be_1024x16 idram0 (
   .clock      (clk              ),
+  .enable_a   (porta_ena | idram0_cpu_we),
   .address_a  (idram0_cpu_adr   ),
   .byteena_a  (idram0_cpu_bs    ),
   .wren_a     (idram0_cpu_we    ),
@@ -759,6 +775,7 @@ assign idram1_sdr_dat_w = sdr_sm_mem_dat_w;
 
 dpram_be_1024x16 idram1 (
   .clock      (clk              ),
+  .enable_a   (porta_ena | idram1_cpu_we),
   .address_a  (idram1_cpu_adr   ),
   .byteena_a  (idram1_cpu_bs    ),
   .wren_a     (idram1_cpu_we    ),
@@ -793,6 +810,7 @@ assign sdr_dtag1_valid  = dtram_sdr_dat_r[37];
 
 dpram #(8,40) dtram (
   .clock      (clk              ),
+  .enable_a   (porta_ena | dtram_cpu_we),
   .address_a  (dtram_cpu_adr    ),
   .wren_a     (dtram_cpu_we     ),
   .data_a     (dtram_cpu_dat_w  ),
@@ -812,6 +830,7 @@ genvar b;
 for (b = 0; b < 4; b = b + 1) begin : bank
   dpram_be_256x16 d0 (
     .clock      (clk                                                       ),
+    .enable_a   (porta_ena | cpu_sm_dline0_we | cpu_sm_dram0_we            ),
     .address_a  (cpu_sm_dline0_we ? cpu_sm_line_idx : d0_wadr[9:2]         ),
     .byteena_a  (cpu_sm_dline0_we ? 2'b11 : cpu_sm_bs                      ),
     .wren_a     (cpu_sm_dline0_we | (cpu_sm_dram0_we && ((d0_wadr[1:0] == b) || (cpu_sm_long && ({d0_wadr[1], 1'b1} == b))))),
@@ -825,6 +844,7 @@ for (b = 0; b < 4; b = b + 1) begin : bank
   );
   dpram_be_256x16 d1 (
     .clock      (clk                                                       ),
+    .enable_a   (porta_ena | cpu_sm_dline1_we | cpu_sm_dram1_we            ),
     .address_a  (cpu_sm_dline1_we ? cpu_sm_line_idx : d1_wadr[9:2]         ),
     .byteena_a  (cpu_sm_dline1_we ? 2'b11 : cpu_sm_bs                      ),
     .wren_a     (cpu_sm_dline1_we | (cpu_sm_dram1_we && ((d1_wadr[1:0] == b) || (cpu_sm_long && ({d1_wadr[1], 1'b1} == b))))),
@@ -857,6 +877,7 @@ assign ddram0_sdr_dat_w = sdr_sm_mem_dat_w;
 
 dpram_be_1024x16 ddram0 (
   .clock      (clk              ),
+  .enable_a   (porta_ena | ddram0_cpu_we),
   .address_a  (ddram0_cpu_adr   ),
   .byteena_a  (ddram0_cpu_bs    ),
   .wren_a     (ddram0_cpu_we    ),
@@ -881,6 +902,7 @@ assign ddram1_sdr_dat_w = sdr_sm_mem_dat_w;
 
 dpram_be_1024x16 ddram1 (
   .clock      (clk              ),
+  .enable_a   (porta_ena | ddram1_cpu_we),
   .address_a  (ddram1_cpu_adr   ),
   .byteena_a  (ddram1_cpu_bs    ),
   .wren_a     (ddram1_cpu_we    ),
@@ -915,6 +937,7 @@ module dpram_be_1024x16
 (
 	input         clock,
 
+	input         enable_a,
 	input	  [9:0] address_a,
 	input	  [1:0] byteena_a,
 	input	 [15:0] data_a,
@@ -931,6 +954,7 @@ module dpram_be_1024x16
 dpram #(10,8) ram_l
 (
 	.clock(clock),
+	.enable_a(enable_a),
 	.address_a(address_a),
 	.data_a(data_a[7:0]),
 	.wren_a(byteena_a[0] & wren_a),
@@ -944,6 +968,7 @@ dpram #(10,8) ram_l
 dpram #(10,8) ram_u
 (
 	.clock(clock),
+	.enable_a(enable_a),
 	.address_a(address_a),
 	.data_a(data_a[15:8]),
 	.wren_a(byteena_a[1] & wren_a),
@@ -960,6 +985,7 @@ module dpram_be_256x16
 (
 	input         clock,
 
+	input         enable_a,
 	input	  [7:0] address_a,
 	input	  [1:0] byteena_a,
 	input	 [15:0] data_a,
@@ -976,6 +1002,7 @@ module dpram_be_256x16
 dpram #(8,8) ram_l
 (
 	.clock(clock),
+	.enable_a(enable_a),
 	.address_a(address_a),
 	.data_a(data_a[7:0]),
 	.wren_a(byteena_a[0] & wren_a),
@@ -989,6 +1016,7 @@ dpram #(8,8) ram_l
 dpram #(8,8) ram_u
 (
 	.clock(clock),
+	.enable_a(enable_a),
 	.address_a(address_a),
 	.data_a(data_a[15:8]),
 	.wren_a(byteena_a[1] & wren_a),

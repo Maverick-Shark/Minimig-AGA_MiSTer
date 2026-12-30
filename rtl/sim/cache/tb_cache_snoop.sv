@@ -66,7 +66,8 @@ module tb_cache_snoop #(parameter LINE_TAKE = 0);
     .cpu_long       (1'b0),
     .cpu_dat_w_lo   (16'd0),
     .buf_ok         (1'b0),
-    .buf_dat        (64'd0)
+    .buf_dat        (64'd0),
+    .cpu_settling   (1'b0)
   );
 
   reg [15:0] backing [0:65535];

@@ -295,6 +295,7 @@ reg  cpu_ph1;
 reg  cpu_ph2;
 reg  ram_cs;
 reg  cyc;
+reg  cyc_d;    // first clk_114 cycle after a CPU clock edge: the CPU signals have not settled at the end of it
 
 always @(posedge clk_114) begin
 	reg [3:0] div;
@@ -323,6 +324,7 @@ always @(posedge clk_114) begin
 	end
 
 	ram_cs <= ~(ram_ready & cyc & cpu_type) & ram_sel;
+	cyc_d  <= cyc;
 end
 
 wire  [1:0] cpu_state;
@@ -654,6 +656,7 @@ ddram_ctrl ram2
 	.cache_inhibit(1'b0            ), // ddram_ctrl bypasses the cache for the HPS share
 	.cpu_cache_ctrl(cpu_cacr       ),
 	.dcache_sw_en (dcache_sw_en    ),
+	.cpu_settling (cyc_d           ),
 
 	.DDRAM_CLK    (DDRAM_CLK       ),
 	.DDRAM_BUSY   (DDRAM_BUSY      ),
