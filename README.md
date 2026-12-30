@@ -1,4 +1,12 @@
-# Minimig-AGA_MiSTer
+# Minimig-AGA for Chameleon96
+
+Branch `ch96_cld` is the Chameleon96 port on top of the MiSTer core, with fixes for the crashes of the fast
+CPU types. It needs the PSRAM add-on with two APS6404L and a Chameleon96 Main from 26 December 2026 or later.
+
+* [What was wrong, what changed, how to build with Quartus 17.1 and how to test](rtl/ch96/README.md)
+* [Which memory each part of the Amiga uses, on MiSTer and here](rtl/ch96/MEMORY.md)
+
+## Upstream MiSTer project
 
 This is a port of the minimig core to the [MiSTer board](https://github.com/MiSTer-devel).
 

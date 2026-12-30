@@ -1,47 +1,83 @@
 # Minimig-AGA for Chameleon96
 
-**Experimental build for the dual PSRAM add-on.** Install a Chameleon96 Main dated
-26 December 2026 or newer. Older versions can try to use addresses beyond the board's
-512 MiB of DDR3L. Use a board image reserving the upper 256 MiB for the FPGA.
+This is branch `ch96_cld`: [MiSTer-devel at 484b1b9](https://github.com/MiSTer-devel/Minimig-AGA_MiSTer/commit/484b1b9),
+the Chameleon96 port of branch `ch96_new` at 2fec861 on top of it, and the fixes below. That port also
+uses [Manuel Teira's work at 745310f](https://github.com/teiram/Minimig-AGA_MiSTer_ch96/commit/745310f).
+Teira's [Chameleon96 template](../../template) is a submodule. The fan's PWM control comes with it: set
+`CH96_FAN_FREQ` and `CH96_FAN_DUTY` in `MiSTer.ini` (50 Hz and 50 % by default).
 
-Copy `releases/Minimig-AGA_YYYYMMDD_ch96.rbf` to `_Unstable` on the SD card or
-install the Minimig-AGA entry from the Chameleon96-devel distribution. Put your own
-Kickstart image at `games/Amiga/KICK.ROM` or select it in the Amiga menu. The filename
-distinguishes this build from teiram's Minimig. The core still identifies itself
-to Main as `Minimig` so both builds share the OSD, configuration and media directory.
+**Everything here was tested in simulation. It has not been on a board yet.**
 
-This port combines [MiSTer-devel at 484b1b9](https://github.com/MiSTer-devel/Minimig-AGA_MiSTer/commit/484b1b9)
-with [Manuel Teira's port at 745310f](https://github.com/teiram/Minimig-AGA_MiSTer_ch96/commit/745310f)
-and the [Chameleon96 template](../../template). The older `ch96` clock-test project is separate.
-Teira reported board tests on his own build. Those results do not establish HDMI,
-Kickstart 3.2, ADF or HDF compatibility on this branch.
+It needs the PSRAM add-on with two APS6404L, a Chameleon96 Main from 26 December 2026 or later (older ones
+use addresses beyond the board's 512 MB) and a board image that leaves the upper 256 MB to the FPGA.
+Copy the `.rbf` to `_Unstable` on the SD card and put a Kickstart image at `games/Amiga/KICK.ROM`, or
+select one in the Amiga menu. The core shares its menu, settings and media folder with teiram's Minimig.
 
-## Memory map
+## Why the fast CPU types crashed
+
+The same programs, run on every branch in simulation with 2, 4 and 8 MB of Fast RAM:
+
+| CPU type | MiSTer | ch96 | ch96-teiram | ch96_new to 28 Dec | ch96_new since 29 Dec | ch96_cld |
+| --- | --- | --- | --- | --- | --- | --- |
+| 68EC020 | ok | ok | ok | ok | ok | ok |
+| 68020 Max | **wrong data** | **wrong data** | **wrong data** | **wrong data** | ok | ok |
+| 68EC030, 68030 | ok | ok | **old code** | **old code** | ok | ok |
+
+The size of Fast RAM makes no difference. Two faults in the caches do:
+
+* **68020 Max, Fast RAM.** This type is the only one that lets software switch the Fast RAM cache off. A
+  store in that time went to memory but not to a copy the cache still held. Once the cache was on again
+  the CPU read the old data, or ran the old code. Stores now update the copy with the cache off too.
+* **68EC030 and 68030, Chip RAM.** Their Chip RAM instruction cache never saw the 68030's commands to clear
+  it: the bits in CACR read back as 0, and the logic looked at the register. After loading a program the
+  CPU could run what had been there before. The command is now taken from the write itself. The MiSTer core
+  is not affected, because it does not use this cache with a 68030.
+
+Both lead to random "Software Failure" boxes, because AmigaOS loads and relocates code all the time.
+ch96_new has these two fixes since 29 December. If a build with them still crashes, the cause is one of the
+points below or something the simulation does not show.
+
+### What ch96_cld changes besides
+
+These faults are real in the design. How often they strike on a board is not known.
+
+* **The memories of the Fast RAM cache could lose data.** The cache runs at 113.5 MHz and took its addresses
+  straight from the CPU, up to 5.6 ns after they were needed at the first clock edge (measured in a 17.1
+  build). Quartus warns that a memory block can lose what it holds when its address changes at a clock
+  edge, on reads too ([message 176045](https://resources.altera.com/quartushelp/23.1/msgs/msgs/ifsac_fsac_ram_metastability_info.htm)).
+  The memories are now off in that clock. The speed is the same.
+* **A cache clear and the CPU could write one entry in the same clock**, which leaves it undefined. It came up
+  3 to 8 times in each random program as 68EC030 and 68030, at most once as 68020 Max, never as 68EC020.
+  The clear and the CPU now wait for each other.
+* **Lines read in advance survived a CPU reset.** They could belong to the previous Kickstart.
+* **Hard disk: two reads in a row could return the same word twice** (68020 Max and 68EC020, also in the
+  MiSTer core). The usual copy loops store each word before they read the next, and were never affected.
+  Every access now ends before the next one starts.
+* **A slow build could find the wrong CPU clock edge.** Quartus now checks this path (it has 4 ns to spare).
+* **The late path between the DDR3 users.** Fast RAM, ROM, RTG, drive sounds and Ethernet share the DDR3 port
+  through a chain of arbiters. The port's wait signal ran through all of them and then through an adder, and
+  missed 113.5 MHz by 0.8 ns in the first 17.1 build of this branch. It is shorter now. A formal proof (Yosys)
+  shows that the arbiter does the same as before.
+
+## Memory
+
+[MEMORY.md](MEMORY.md) lists what the original core keeps in SDRAM, DDR3 and block RAM, and where this port
+puts it. In short:
 
 | Storage | Byte range | Use |
 | --- | --- | --- |
-| APS6404L pair | `000000–1FFFFF` | Up to 2 MiB Chip RAM |
-| APS6404L pair | `400000–57FFFF` | Up to 1.5 MiB Slow RAM |
-| DDR3L | `10000000–17FFFFFF` | One 128 MiB Zorro III board |
-| DDR3L | `18000000–187FFFFF` | Zorro II Fast RAM, 2, 4 or 8 MiB |
-| DDR3L | `18800000–18FFFFFF` | Kickstart, mirrors and cartridge space |
-| DDR3L | `19000000–197FFFFF` | RTG, including the hardware blitter |
-| DDR3L | `19800000–19FFFFFF` | Drive sounds, Ethernet mailbox and file share |
+| PSRAM pair | `000000-1FFFFF` | Up to 2 MB Chip RAM |
+| PSRAM pair | `400000-57FFFF` | Up to 1.5 MB Slow RAM |
+| DDR3L | `10000000-17FFFFFF` | One 128 MB Zorro III board |
+| DDR3L | `18000000-187FFFFF` | Zorro II Fast RAM, 2, 4 or 8 MB |
+| DDR3L | `18800000-18FFFFFF` | Kickstart, mirrors and cartridge space |
+| DDR3L | `19000000-197FFFFF` | RTG, including the hardware blitter |
+| DDR3L | `19800000-19FFFFFF` | Drive sounds, Ethernet mailbox and file share |
 
-The two PSRAMs each supply one byte of a 16-bit word. The FPGA uses block RAM for
-caches, FIFOs and local buffers. The template's video scaler starts at `1E800000`.
-
-Zorro II starts at Amiga address `00200000`. Its exclusive end is `00400000`,
-`00600000` or `00A00000` according to AutoConfig. The CPU and CD DMA share the decoder.
-The 8 MiB setting spans the Amiga's `007FFFFF/00800000` boundary without wrapping the
-physical address. Zorro III uses the 128 MiB setting for both large menu choices
-(256 and 384 MiB). **The menu is supplied by Main and still shows the larger sizes.**
-
-The fast CPU path maps the Kickstart mirrors at `A80000` and `B00000` like Gary.
-On a miss, the DDR controller limits the initial burst and subsequent reads to the
-current 8 MiB page. The ROM cache never reads the next line across the RTG boundary.
-The Amiga driver may still supply a DE10 address at `27000000`. Scanout and the blitter
-use `19000000` plus the 23-bit offset.
+Zorro II Fast RAM starts at `$200000` and ends at `$400000`, `$600000` or `$A00000`. The 8 MB setting crosses
+`$7FFFFF/$800000` without a jump in the physical address. Zorro III has 128 MB for both large menu choices.
+**The menu comes from Main and still shows 256 and 384 MB.** The Amiga's RTG driver may still give the
+DE10 address `27000000`: scanout and the blitter use `19000000` plus the 23-bit offset.
 
 ## HDF and ADF reads
 
@@ -76,35 +112,6 @@ A filesystem read can delay either service. AmigaOS alert `80000004` reports
 an illegal instruction. The prompt to wait for disk activity before rebooting
 does not measure I/O latency. Reproducing the alert requires more than a
 successful sector transfer.
-
-### Reusing memory for code
-
-Two cache failures were reproduced with short 68k programs on the RTL in
-`Minimig-AGA_20261228_ch96.rbf`. Both could deliver an old instruction after
-a successful write.
-
-* On the 68030 and 68EC030 the Chip RAM instruction cache missed the clear
-  commands in MOVEC to CACR. The register masks these write-only bits on
-  readback. The wrapper now receives the commands on the write cycle, including
-  a single-entry clear using CAAR.
-* On 68020 Max, a store while caching was off could leave a valid Fast RAM
-  data line stale. The next instruction fetch could use that line after
-  caching resumed. CPU stores and DMA snoops now update matching lines even
-  while hits are disabled.
-
-These tests reproduce stale instructions independently of disk speed.
-They do not establish which instruction caused a particular AmigaOS alert.
-Alert `8000000B` means a Line-F exception. The task address identifies the
-task, not the faulting instruction.
-
-### DDR write timing
-
-The controller samples the address, both data halves, byte enables and
-transfer type together during cache lookup. The next 114 MHz edge handles
-the queue and longword merge. This separates TG68K register selection from
-the queue logic without changing the DDR address map or CPU clock.
-`run_memory.sh` checks split 020 writes, paired 030 writes, interruption
-between the halves of a longword and the byte order of the HPS share.
 
 ### Incomplete reads in Main
 
@@ -172,24 +179,73 @@ the chipset needed it. Starting at edge 3 leaves two clocks of margin at edge 60
 The bridge rotates the remaining words into SDRAM order and holds the second CPU
 word separately for the next half slot. Settings beyond C=5 are unverified.
 
-## Build and verification
+## Build with Quartus 17.1
 
-Clone `ch96_new` with `--recurse-submodules`. Build revision `Minimig_ch96` for the
-Cyclone V 5CSEBA6U19I7. The push workflow uses teiram's reusable Quartus job.
-The default branch controls availability of scheduled and manual GitHub Actions runs.
-Timing is sensitive to fitter placement. The PLL starts in PAL and switches to NTSC
-at a clock rate about 0.9% faster. Check setup and hold for each new build.
+1. `git clone --recurse-submodules -b ch96_cld https://github.com/Maverick-Shark/Minimig-AGA_MiSTer`
+   (or `git submodule update --init template` in an existing clone). To take a newer template:
+   `git submodule update --remote template`, then build and test again.
+2. Open `Minimig_ch96.qpf`, revision `Minimig_ch96` (Cyclone V 5CSEBA6U19I7), and start the compilation.
+   It takes 40 minutes or more. Add files in `files_ch96.qip`, not in the Quartus window.
+3. The flow ends with two checks. `check_timing.tcl` wants setup and hold met with a margin for NTSC, whose
+   clocks are 0.9 % faster than the PAL ones Quartus analyses. The template's `psram_place_check.tcl` wants
+   the PSRAM registers next to their pins. **If one of them reports an error, do not use the `.rbf`**,
+   even though Quartus has written it. Change `SEED` in `Minimig_ch96.qsf` and compile again.
+4. The result is `output_files/Minimig_ch96.rbf`.
 
-Run from the repository root with Icarus Verilog, GHDL, Verilator, Python 3 and a C++ compiler.
+The PSRAM pins are HPS loan I/O, which Quartus does not time. In the 17.1 build CE# and the data reach them
+about 1.0 to 1.6 ns after SCLK in the fast corner and 2.1 to 3.1 ns in the slow one. The data sheet asks for
+2 to 3 ns of hold, so this is on the short side in a fast, cold chip. Launching half a clock later would
+leave only 0.6 to 2.6 ns of setup, which is no better, so it stays as the template has it.
+
+## Check it on the board
+
+1. The PSRAM first: [PSRAMTest](https://github.com/shaeon/PSRAMTest_MiSTer_ch96) at 142 MHz should run for
+   some minutes with 0 errors. If it does not, no Minimig build can be stable on that module.
+2. Boot as 68EC020 with 2 MB, then the same disk as 68020 Max, 68EC030 and 68030, then 4 and 8 MB.
+3. Note the number in the red box. The first half is the alert, the second the task: `80000003` address
+   error, `80000004` illegal instruction, `8000000B` Line-F, `81000005` damaged memory list.
+
+## Tests with Verilator
+
+They need Verilator 5, GHDL, Icarus Verilog, Python 3, a C++ compiler and, for the 68k programs,
+`binutils-m68k-linux-gnu`. All of them print PASS or FAIL. `OUT` is where they build.
 
 ```sh
 export OUT="$(mktemp -d)"
-bash rtl/ch96/sim/run_memory.sh
-bash rtl/ch96/sim/run_pair.sh
-bash rtl/ch96/sim/full/run_fast.sh
-bash rtl/ch96/sim/run_lookahead.sh 1500000
+bash rtl/ch96/sim/stress/run_stress.sh             # CPU, caches, Fast RAM: random programs, 2/4/8 MB
+bash rtl/ch96/sim/system/run_system.sh             # the whole core with the chipset at work, and the hard disk
+bash rtl/ch96/sim/run_memory.sh                    # decoder, cache snoops, blitter barrier
+bash rtl/ch96/sim/run_pair.sh                      # the template's PSRAM pair
+bash rtl/ch96/sim/full/run_fast.sh                 # Fast RAM and IDE
+bash rtl/ch96/sim/run_lookahead.sh 1500000         # Agnus' announcements
 PLUS=+short_reset bash rtl/ch96/sim/full/run_full.sh 12000
-bash rtl/ch96/sim/full/run_chipram.sh 16000
+bash rtl/ch96/sim/full/run_chipram.sh 16000        # Chip RAM with the real PSRAM controller
+```
+
+`run_stress.sh` runs the real TG68K, `cpu_wrapper`, DDR3 controller and caches. The programs mix reads,
+writes, copies, interrupts and self-modifying code in Fast RAM, Chip RAM and ROM, and switch and clear the
+caches. Every word the CPU takes is compared with a reference. The DDR3 port has random delays and block
+RAM behaves as the hardware does, undefined after a collision ([dpram_strict.sv](sim/dpram_strict.sv)).
+Every program also runs with the CPU signals random in the first fast clock after they change. To see
+the faults of another branch, point it at a checkout:
+
+```sh
+git worktree add ../teiram origin/ch96-teiram
+TREE=../teiram bash rtl/ch96/sim/stress/run_stress.sh 3:8:81 2:8:smc-chip     # cpu:MB:program
+```
+
+`run_system.sh` does the same with the whole core: display, sprites, copper, blits and disk transfers from
+Main's side of the bus. `REALPS=1` puts in the real PSRAM controller with its calibration and two modelled
+chips. The simulator also boots a ROM. The free AROS ROM as 68020 Max with 8 MB:
+
+```sh
+OUT=/tmp/sys SERIAL=1 bash rtl/ch96/sim/system/build.sh
+cd /tmp/sys && obj_system/Vtb_top --rom aros-rom.bin --ext aros-ext.bin --cpu 0x03 --mem 0x33 --ms 6000 --frame screen.ppm
+```
+
+### More Chip RAM and disk cases
+
+```sh
 for d in 6.5 8.5; do
     PLUS="+pad=$d" CASES="2:4 3:4" bash rtl/ch96/sim/full/run_chipram.sh 16000
 done
@@ -246,14 +302,13 @@ illustrative 2.5 ns SIO delay with CE# unchanged. It checks all three capture
 settings without input timing warnings in that case. The FPGA timing report
 does not measure delays through the HPS loan pins. Board verification is needed.
 
-### Remaining limitations
+## Remaining limitations
 
 - The Action Replay NMI vector and CD32/CDTV DMA to Chip RAM remain unsupported.
-- Teira reported 68030 issues with Nexus 7 and xSysInfo on his build. The 68030
-  remains experimental here. The reported Kickstart 3.2 disk loading issues with
-  4 or 8 MiB of Fast RAM still need verification on a board.
-- Chip RAM fetches on the 68020 Max and 68030 use the chip bus and a small
-  instruction cache. Installing Fast RAM can improve performance.
+- Teira reported 68030 issues with Nexus 7 and xSysInfo on his build. The 68030 is still experimental here.
+- Chip RAM fetches on the 68020 Max and 68030 use the chip bus and a small instruction cache. Fast RAM makes
+  these types much faster.
+- AmigaOS itself was not run in the simulations, only the free AROS ROM.
 
 ## Kickstart and cartridge
 
