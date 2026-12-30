@@ -51,7 +51,7 @@ module ram2_chip #(
 
     wire chip = ~|addr[22:20];
     wire lookup = ready && rd && chip && !bypass;
-    wire store = clear_write || (ready && we && chip && |be);
+    wire store = clear_write || (ready && we && chip && (len == 1 || |be));
     wire [19:0] wa = clear_write ? clear_pos : addr[19:0];
     wire dual = clear_write || len == 1;
     wire [7:0] lanes = dual ? (wa[1] ? 8'hf0 : 8'h0f) : ({6'b0,be} << {wa[1:0],1'b0});
@@ -60,22 +60,24 @@ module ram2_chip #(
 
     // Write through. A cache miss cannot issue until all earlier stores are
     // accepted. On prolonged backpressure drop the mirror, never a PSRAM write.
-    reg [57:0] fifo [0:15];
-    reg [4:0] head = 0, tail = 0;
+    reg [57:0] fifo [0:31];
+    reg [5:0] head = 0, tail = 0;
     wire empty = head == tail;
-    wire full = (head[3:0] == tail[3:0]) && (head[4] != tail[4]);
-    wire [57:0] front = fifo[head[3:0]];
+    wire full = (head[4:0] == tail[4:0]) && (head[5] != tail[5]);
+    wire [57:0] front = fifo[head[4:0]];
     wire pop = write && !waitrequest;
+    reg [1:0] left = 0;
     always @(posedge clk) begin
         if (store && !bypass && !full) begin
-            fifo[tail[3:0]] <= {wa[19:2],lanes,wd};
+            fifo[tail[4:0]] <= {wa[19:2],lanes,wd};
             tail <= tail + 1'd1;
         end
         if (pop) head <= head + 1'd1;
-        if (store && full) bypass <= 1;
-        // A PLL restart can invalidate PSRAM. Drain accepted work before
-        // allowing any subsequent fills to participate in the new mirror.
-        if (!calibrated && cleared) bypass <= 1;
+        // Explicit synchronous reset is essential with Quartus power-up
+        // don't-care optimization. A set-only flag can become constant 1.
+        // Re-enable only before a complete cold clear with no work pending.
+        if (!calibrated) bypass <= !empty || read || write || left != 0;
+        else if (store && full) bypass <= 1;
     end
 
     // Direct-mapped 2 KiB. Read the selected entry synchronously. Disallow
@@ -88,7 +90,6 @@ module ram2_chip #(
     reg [1:0] saved_len;
     reg probe = 0, resident;
     reg [17:0] fill_addr;
-    reg [1:0] left = 0;
     reg poisoned = 0;
     wire fill = readdatavalid && left != 0;
     wire collision = fill && fill_addr[7:0] == addr[9:2];
@@ -161,7 +162,9 @@ module ram2_chip #(
             end
         end
     end
-    wire [4:0] elapsed = age - (saved_len == 1 ? 5'd16 : 5'd12);
+    // Prepare the selected lane one cycle early to keep the rotate and
+    // decode logic off the bridge's data path.
+    wire [4:0] elapsed = age - (saved_len == 1 ? 5'd15 : 5'd11);
     wire [1:0] word_idx = elapsed[2:1];
     wire [1:0] base_word = saved_len == 2 ? 2'b00 :
                            saved_len == 1 ? {saved_addr[1],1'b0} : saved_addr[1:0];
@@ -169,7 +172,15 @@ module ram2_chip #(
     wire emit_word = !elapsed[0] && (elapsed == 0 ||
                      (elapsed == 2 && saved_len != 0) ||
                      (elapsed < 8 && saved_len == 2));
-    assign valid = use_cache ? emit_word : pair_valid;
-    assign q = use_cache ? held[{lane,4'b0} +: 16] : pair_q;
-    assign idx = use_cache ? word_idx : pair_idx;
+    reg [15:0] cached_word;
+    reg [1:0] cached_idx;
+    reg cached_valid = 0;
+    always @(posedge clk) begin
+        cached_word <= held[{lane,4'b0} +: 16];
+        cached_idx <= word_idx;
+        cached_valid <= emit_word;
+    end
+    assign valid = use_cache ? cached_valid : pair_valid;
+    assign q = use_cache ? cached_word : pair_q;
+    assign idx = use_cache ? cached_idx : pair_idx;
 endmodule

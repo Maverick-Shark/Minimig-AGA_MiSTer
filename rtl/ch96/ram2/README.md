@@ -28,27 +28,34 @@ the DDR interface alone does not increase the CPU clock or disk speed.
   before releasing the core, about 55 ms at PAL. A normal soft reset does
   not repeat this. Each subsequent Chip RAM write invalidates the affected
   cache index. A write during a fill cancels the rest of that fill. Pending
-  writes drain before new reads. Queue overflow or loss of calibration
-  after startup disables the cache until reconfiguration.
+  writes drain before new reads. Overflow of the 32-entry write queue
+  disables the cache. It can only restart after calibration drops, all
+  pending work drains and both copies are initialized again.
 * The 2 KiB direct-mapped cache holds 256 eight-byte lines. An aligned
   even-line miss can prefetch the next line. A hit returns its first word
   after 12 memory clocks, or 16 for paired CPU reads to preserve the old
   second word through edge 20. The PSRAM path takes 20 or 21 clocks.
-* The experiment uses the existing 141.88/143.18 MHz pair clock for RAM2
-  and the bridge. ALSA and palette requests stay at 24.576 MHz. A toggle
-  transfers a stable request across clock domains. One complete response
-  of up to 128 beats is buffered before playback. Service requests take
-  priority at command boundaries. The HPS safe terminators remain in place.
+* RAM2 runs on the 100 MHz HPS user clock. The bridge and cache use
+  the 141.88/143.18 MHz PSRAM clock. ALSA and palette requests stay at
+  24.576 MHz. Each client holds one command stable across a synchronized
+  request and acknowledgment. A complete response is buffered before
+  playback, up to two beats for Chip RAM or 128 for the service port.
+  Service requests take priority at command boundaries. The HPS safe
+  terminators remain in place.
 * Quartus generates a local copy of the template top and file list. The
   adapter checks the template hooks for uniqueness and leaves the pinned
   submodule clean. Both revisions use the existing setup, hold and
-  PSRAM placement checks.
+  PSRAM placement checks. The new revision also checks the synthesis
+  report for the entire 18,944-bit M10K data and tag array.
 
 ## Reproduce
 
 Run `bash rtl/ch96/sim/run_ram2.sh` with Icarus Verilog. It checks cold
 initialization, byte lanes, line boundaries, store/fill races, burst
-stalls, palette and audio responses, and the overflow fallback.
+stalls, palette and audio responses, and the overflow fallback. Append
+`+stress` for 16,384 randomized operations with variable response delays.
+The cold boot test runs through the pair and port 2 with 1,024 words by
+default. Set `FULL_CLEAR=1` for all 1,048,576 words and both guard words.
 
 For the full model, first run `run_full.sh` with OUT as described in
 [the port notes](../README.md#build-and-verification), then run

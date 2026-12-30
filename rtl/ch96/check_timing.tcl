@@ -21,6 +21,22 @@ if {[string match "*quartus_sta*" [info nameofexecutable]]} {
     return
 }
 
+# A build with a permanently bypassed mirror can still meet timing.
+# Require the complete data and tag array in the Quartus RAM summary.
+if {$revision eq "Minimig_chip"} {
+    set f [open [file join output_files $revision.map.rpt] r]
+    set cache_found 0
+    while {[gets $f line] >= 0} {
+        if {[regexp {ram2_chip:mirror.*lines_rtl.*M10K.*; +18,?944 +;} $line]} {
+            set cache_found 1
+            break
+        }
+    }
+    close $f
+    if {!$cache_found} {error "CH96: missing 256 x 74 RAM2 cache, withholding this RBF"}
+    post_message -type info "CH96: verified RAM2 cache in M10K"
+}
+
 set f [open [file join output_files $revision.sta.rpt] r]
 set errors 0
 set check ""

@@ -2,8 +2,9 @@
 // The pair has deterministic latency. The simulated HPS inserts arbitrary
 // backpressure and gaps even within palette bursts. Check every byte.
 module tb_ram2;
-    reg clk=0, audio=0, calibrated=0, pair_ready=0;
+    reg clk=0, port_clk=0, audio=0, calibrated=0, pair_ready=0;
     always #3.5 clk=~clk;
+    always #5 port_clk=~port_clk;
     always #20.35 audio=~audio;
 
     reg rd=0,we=0;
@@ -41,7 +42,7 @@ module tb_ram2;
         .ch1_addr(PAL),.ch1_burst(8'd128),.ch1_data(pal),.ch1_req(pal_req),.ch1_ready(pal_ready)
     );
     ram2_port port2 (
-        .clk(clk),.audio_clk(audio),.svc_read(sr),.svc_address(sa),.svc_burst(sb),
+        .clk(port_clk),.chip_clk(clk),.audio_clk(audio),.svc_read(sr),.svc_address(sa),.svc_burst(sb),
         .svc_wait(swait),.svc_data(sq),.svc_valid(sv),
         .chip_address(ca),.chip_burst(cb),.chip_read(cr),.chip_write(cw),.chip_be(cm),
         .chip_wdata(cd),.chip_data(cq),.chip_valid(cv),.chip_wait(cwait),
@@ -51,21 +52,17 @@ module tb_ram2;
 
     reg [63:0] mem[0:262143];
     reg [15:0] refmem[0:1048575];
-    integer remaining=0,delay=0,latency=29,writes=0,reads=0,seen_pal=0,seen_alsa=0;
+    integer remaining=0,delay=0,latency=18,writes=0,reads=0,seen_pal=0,seen_alsa=0;
     integer j,clear_count=0,probes=0,hits=0;
     reg [28:0] ret;
     reg held=0;
     reg [110:0] previous;
-    always @(posedge clk) begin
+    always @(posedge port_clk) begin
         if(held && {pr,pw,pa,pb,pm,pd}!==previous) $fatal(1,"Avalon changed under stall");
         held <= (pr || pw) && stall;
         previous <= {pr,pw,pa,pb,pm,pd};
         stall <= force_stall || $urandom_range(0,4)==0;
         pv <= 0;
-        if(clear_write) begin
-            if(clear_addr!==clear_count*2) $fatal(1,"clear sequence");
-            clear_count=clear_count+1;
-        end
         if(pr && pw) $fatal(1,"read plus write");
         if((pr || pw) && !stall) begin
             if(remaining) $fatal(1,"overlap");
@@ -88,6 +85,12 @@ module tb_ram2;
             end
         end
     end
+    always @(posedge clk) begin
+        if(clear_write) begin
+            if(clear_addr!==clear_count*2) $fatal(1,"clear sequence");
+            clear_count=clear_count+1;
+        end
+    end
     always @(negedge audio) begin
         if(pal_ready) begin
             if(pal!==PAL+seen_pal || seq_num!==seen_pal) $fatal(1,"palette beat %0d",seen_pal);
@@ -105,8 +108,8 @@ module tb_ram2;
         begin
             addr=a; din=d; be=mask; len=two; we=1;
             ticks(1); we=0;
-            if(mask[1]) refmem[a][15:8]=d[31:24];
-            if(mask[0]) refmem[a][7:0]=d[23:16];
+            if(two || mask[1]) refmem[a][15:8]=d[31:24];
+            if(two || mask[0]) refmem[a][7:0]=d[23:16];
             if(two) refmem[a+1]=d[15:0];
             ticks(15);
         end
@@ -139,7 +142,9 @@ module tb_ram2;
         end
     endtask
     integer i;
+    integer iterations=256;
     initial begin
+        if($test$plusargs("stress")) iterations=16384;
         for(i=0;i<32;i=i+1) refmem[i]=0;
         for(i=0;i<8;i=i+1) mem[i]='1;
         ticks(5); calibrated=1;
@@ -147,7 +152,8 @@ module tb_ram2;
         ticks(40);
         if(!ready || clear_count!=16 || bypass || writes!=16) $fatal(1,"cold clear");
         for(i=0;i<8;i=i+1) if(mem[i]!==0) $fatal(1,"uncleared");
-        store_word(0,3,32'h01234567,1);
+        // A paired transfer always writes both bytes, regardless of be.
+        store_word(0,0,32'h01234567,1);
         store_word(2,3,32'h89abcdef,1);
         store_word(7,3,32'hfedc0000,0);
         ticks(16);
@@ -161,28 +167,41 @@ module tb_ram2;
         ticks(10); fetch(20'hfffff,0,0); ticks(60); fetch(20'hfffff,0,1);
         latency=65;
         fetch(16,0,0); store_word(16,3,32'h600d0000,0);
-        ticks(100); fetch(16,0,0); ticks(70); fetch(16,0,1);
-        latency=29;
+        ticks(150); fetch(16,0,0); ticks(130); fetch(16,0,1);
+        latency=18;
         // A 128-beat service burst, an audio request behind it, and CPU writes.
         @(negedge audio); pal_req=1; repeat(6) @(negedge audio); alsa_req=1;
         @(negedge clk);
         for(i=0;i<40;i=i+1) store_word(i%32,3,$urandom,0);
         ticks(700);
         if(seen_pal!=128 || seen_alsa!=1 || bypass) $fatal(1,"service %0d/%0d",seen_pal,seen_alsa);
-        for(i=0;i<256;i=i+1) begin
+        for(i=0;i<iterations;i=i+1) begin
+            if(iterations>256) latency=$urandom_range(2,106);
             if($urandom_range(0,2)==0) store_word($urandom_range(0,31),$urandom_range(1,3),$urandom,0);
             else fetch($urandom_range(0,31),$urandom_range(0,2),-1);
         end
-        ticks(200);
+        ticks(600);
         for(i=0;i<32;i=i+1)
             if(mem[i/4][16*(i%4)+:16]!==refmem[i]) $fatal(1,"stale mirror at %0d",i);
         if(bypass) $fatal(1,"unexpected bypass");
         force_stall=1;
-        for(i=0;i<20;i=i+1) store_word(2,3,$urandom,0);
+        for(i=0;i<40;i=i+1) store_word(2,3,$urandom,0);
         if(!bypass) $fatal(1,"overflow did not disable cache");
-        force_stall=0; ticks(200); fetch(2,0,0);
+        force_stall=0; ticks(600); fetch(2,0,0);
+        // The bypass must be sticky while calibrated. Recover only after
+        // another cold clear and verify no stale cache entry survives.
+        if(!bypass) $fatal(1,"premature bypass recovery");
+        calibrated=0; ticks(10);
+        if(ready || bypass || !dut.empty || dut.live!==0) $fatal(1,"recalibration");
+        clear_count=0; latency=18; calibrated=1;
+        repeat(16) begin pair_ready=1; ticks(1); pair_ready=0; ticks(14); end
+        ticks(40);
+        if(!ready || clear_count!=16 || bypass) $fatal(1,"reinitialization");
+        for(i=0;i<32;i=i+1) refmem[i]=0;
+        for(i=0;i<8;i=i+1) if(mem[i]!==0) $fatal(1,"uncleared after bypass");
+        fetch(2,0,0); ticks(50); fetch(2,0,1);
         $display("PASS RAM2 %0d reads, %0d hits, %0d HPS writes, palette=%0d ALSA=%0d, overflow fallback",probes,hits,writes,seen_pal,seen_alsa);
         $finish;
     end
-    initial #2000000 $fatal(1,"test timeout");
+    initial #20000000 $fatal(1,"test timeout");
 endmodule

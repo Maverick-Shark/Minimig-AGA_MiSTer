@@ -15,7 +15,7 @@ proc chip_replace {src old new} {
 }
 proc chip_overlay {} {
     set src [chip_read_file template/sys/sys_top.v]
-    set src [chip_replace $src {.ram2_clk(clk_audio)} {.ram2_clk(chip_clk)}]
+    set src [chip_replace $src {.ram2_clk(clk_audio)} {.ram2_clk(clk_100m)}]
     foreach pin {address burstcount waitrequest readdata readdatavalid read writedata byteenable write} {
         set src [chip_replace $src ".ram2_${pin}(ram2_$pin)" ".ram2_${pin}(phy_$pin)"]
     }

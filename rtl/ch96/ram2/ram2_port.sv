@@ -1,8 +1,8 @@
-// Port 2 runs on clk_ram. The original ddr_svc stays on clk_audio.
+// Port 2 runs on HPS user clock 0 (100 MHz). The original ddr_svc stays on clk_audio.
 // One bundled request crosses via a toggle. A complete reply is buffered
 // before playback, so an audio-domain cycle never drops an Avalon beat.
 module ram2_port (
-    input wire clk, audio_clk,
+    input wire clk, audio_clk, chip_clk,
     input wire svc_read,
     input wire [28:0] svc_address,
     input wire [7:0] svc_burst,
@@ -16,8 +16,8 @@ module ram2_port (
     input wire [63:0] chip_wdata,
     input wire [7:0] chip_be,
     output wire chip_wait,
-    output wire [63:0] chip_data,
-    output wire chip_valid,
+    output reg [63:0] chip_data,
+    output reg chip_valid = 0,
 
     output wire [28:0] address,
     output wire [7:0] burstcount,
@@ -62,6 +62,45 @@ module ram2_port (
         end
     end
 
+    // clk_ram and the HPS 100 MHz clock are independent. Hold each
+    // command stable until the round trip is complete. There is only
+    // one outstanding request. Both returned beats stay stable until a
+    // subsequent request crosses back. Neither clock samples a pulse.
+    reg [28:0] chip_addr_hold;
+    reg [7:0] chip_be_hold;
+    reg [63:0] chip_data_hold;
+    reg two, wr_hold;
+    reg req_chip = 0, ack_chip = 0;
+    (* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
+    reg [2:0] chip_req_sync = 0, chip_ack_sync = 0;
+    reg [63:0] first_beat, second_beat;
+    reg reading = 0, second = 0;
+    wire active = req_chip != chip_ack_sync[2];
+    assign chip_wait = active || reading || second;
+    always @(posedge chip_clk) begin
+        chip_ack_sync <= {chip_ack_sync[1:0],ack_chip};
+        chip_valid <= 0;
+        if (!chip_wait && (chip_read || chip_write)) begin
+            chip_addr_hold <= chip_address;
+            chip_data_hold <= chip_wdata;
+            chip_be_hold <= chip_be;
+            two <= chip_burst == 2;
+            wr_hold <= chip_write;
+            reading <= chip_read;
+            req_chip <= ~req_chip;
+        end
+        if (reading && !active) begin
+            chip_data <= first_beat;
+            chip_valid <= 1;
+            reading <= 0;
+            second <= two;
+        end else if (second) begin
+            chip_data <= second_beat;
+            chip_valid <= 1;
+            second <= 0;
+        end
+    end
+
     // Latch the winner before presenting any command to the HPS. Retain
     // ownership through the final beat, including stalls between beats.
     localparam IDLE=2'd0, COMMAND=2'd1, RETURN_DATA=2'd2;
@@ -80,30 +119,33 @@ module ram2_port (
     assign byteenable = mask;
     assign read = state == COMMAND && !wr;
     assign write = state == COMMAND && wr;
-    assign chip_wait = state != COMMAND || service || waitrequest;
-    assign chip_data = readdata;
-    assign chip_valid = state == RETURN_DATA && !service && readdatavalid;
+    wire chip_pending = chip_req_sync[2] != ack_chip;
     always @(posedge clk) begin
         req_sync <= {req_sync[1:0],request};
+        chip_req_sync <= {chip_req_sync[1:0],req_chip};
         case (state)
-            IDLE: if (pending || chip_read || chip_write) begin
+            IDLE: if (pending || chip_pending) begin
                 service <= pending;
-                a <= pending ? svc_addr_hold : chip_address;
-                burst <= pending ? length : chip_burst;
-                mask <= pending ? 8'hff : chip_be;
-                data <= chip_wdata;
-                wr <= !pending && chip_write;
+                a <= pending ? svc_addr_hold : chip_addr_hold;
+                burst <= pending ? length : (two ? 8'd2 : 8'd1);
+                mask <= pending ? 8'hff : chip_be_hold;
+                data <= chip_data_hold;
+                wr <= !pending && wr_hold;
                 state <= COMMAND;
             end
             COMMAND: if (!waitrequest) begin
                 count <= 0;
+                if (wr) ack_chip <= chip_req_sync[2];
                 state <= wr ? IDLE : RETURN_DATA;
             end
             RETURN_DATA: if (readdatavalid) begin
                 if (service) reply[count[6:0]] <= readdata;
+                else if (count == 0) first_beat <= readdata;
+                else second_beat <= readdata;
                 count <= count + 1'd1;
                 if (count + 1'd1 == burst) begin
-                    if (service) done <= ~done;
+                    if (service) done <= req_sync[2];
+                    else ack_chip <= chip_req_sync[2];
                     state <= IDLE;
                 end
             end

@@ -23,22 +23,58 @@
         .writedata(r2wd), .byteenable(r2be), .waitrequest(r2wait),
         .readdata(r2rd), .readdatavalid(r2valid), .bypass(mirror_bypass)
     );
+    reg ram2_clk100=0;
+    always #5 ram2_clk100=~ram2_clk100;
     ram2_port port2 (
-        .clk(clk), .audio_clk(clk50), .svc_read(1'b0), .svc_address('0), .svc_burst('0),
+        .clk(ram2_clk100), .chip_clk(clk), .audio_clk(clk50), .svc_read(1'b0), .svc_address('0), .svc_burst('0),
         .chip_address(r2addr), .chip_burst(r2bc), .chip_be(r2be), .chip_read(r2re), .chip_write(r2we),
         .chip_wdata(r2wd), .chip_wait(r2wait), .chip_data(r2rd), .chip_valid(r2valid),
         .address(r2a), .burstcount(r2b), .byteenable(r2m), .read(r2r), .write(r2w),
         .writedata(r2d), .waitrequest(r2busy), .readdata(r2q), .readdatavalid(r2v)
     );
-    ddr3_model #(.LAT(27)) ram2_mem (
-        .clk(clk), .busy(r2busy), .burstcnt(r2b), .addr(r2a), .dout(r2q), .dout_ready(r2v),
+    // The model takes LAT + 2 rising edges from acceptance to sampling.
+`ifndef RAM2_LAT
+`define RAM2_LAT 18
+`endif
+    ddr3_model #(.LAT(`RAM2_LAT)) ram2_mem (
+        .clk(ram2_clk100), .busy(r2busy), .burstcnt(r2b), .addr(r2a), .dout(r2q), .dout_ready(r2v),
         .rd(r2r), .din(r2d), .be(r2m), .we(r2w)
     );
-    integer probes=0, served=0, misses=0;
+    // Estimate a best case for forwarding the first DDR reply directly
+    // instead of using the PSRAM rescue. Do not change any data paths.
+    // Count only the first beat and give it zero extra cycles for rotation.
+    integer probes=0, served=0, bursts=0, tick=0, due=0, read_due=0;
+    integer in_time=0, late=0, cpu_late=0;
+    reg for_cpu=0, read_cpu=0, first=0, prev_read=0;
     always @(posedge clk) begin
+        tick <= tick+1;
+        if(mirror.lookup) begin
+            due <= tick + (bridge.cpu_bus ? 35 : 60) - bridge.cnt;
+            for_cpu <= bridge.cpu_bus;
+        end
         if(mirror.probe) probes <= probes+1;
         if(mirror.hit) served <= served+1;
-        if(r2r && !r2busy) misses <= misses+1;
+        prev_read <= r2re;
+        if(r2re && !prev_read) begin
+            read_due <= due;
+            read_cpu <= for_cpu;
+        end
+        if(r2re && !r2wait) begin
+            bursts <= bursts+1;
+            first <= 1;
+        end
+        if(r2valid && first) begin
+            first <= 0;
+            if(tick < read_due) in_time <= in_time+1;
+            else begin
+                late <= late+1;
+                if(read_cpu) cpu_late <= cpu_late+1;
+            end
+        end
         if(mirror_bypass) $fatal(1,"RAM2 mirror bypassed unexpectedly");
     end
-    final $display("RAM2 comparison PSRAM-only=%0d reads=%0d hits=%0d DDR bursts=%0d",ps_only,probes,served,misses);
+    final begin
+        $display("RAM2 comparison PSRAM-only=%0d reads=%0d hits=%0d DDR bursts=%0d",ps_only,probes,served,bursts);
+        $display("RAM2 first beat before deadline=%0d late=%0d (CPU %0d) without burst=%0d",
+                 in_time,late,cpu_late,probes-served-bursts);
+    end
