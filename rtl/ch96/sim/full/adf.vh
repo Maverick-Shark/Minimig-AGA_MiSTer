@@ -68,6 +68,11 @@
         for (integer j=0; j<544; j=j+1) begin
             if ({p1.mem.mem['h8000+j],p2.mem.mem['h8000+j]} !== sector[j])
                 $fatal(1,"PSRAM word %0d expected %h",j,sector[j]);
+`ifdef TEST_RAM2
+            line = ram2_mem.mem[64'h03402000 + j/4];
+            if (line[16*(j%4)+:16] !== sector[j])
+                $fatal(1,"RAM2 Chip RAM word %0d expected %h got %h",j,sector[j],line[16*(j%4)+:16]);
+`endif
             line = dram.mem[64'h18000000/8 + (mb << 17) - 136 + j/4];
             if (line[16*(j%4)+:16] !== sector[j])
                 $fatal(1,"Fast RAM word %0d expected %h got %h",j,sector[j],line[16*(j%4)+:16]);

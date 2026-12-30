@@ -15,6 +15,11 @@ if [[ $ADF == 1 ]]; then
     DEFS="$DEFS -DADF_TEST"
     FLOPPY=(paula_floppy.v ddram_ctrl.v cpu_cache_new.v A2065/a2065_ddram_arbiter.v sim/system/ddr3_model.sv)
 fi
+if [[ ${RAM2:-0} == 1 ]]; then
+    DEFS="$DEFS -DTEST_RAM2"
+    FLOPPY+=(ch96/ram2/ram2_chip.sv ch96/ram2/ram2_port.sv)
+    if [[ $ADF != 1 ]]; then FLOPPY+=(sim/system/ddr3_model.sv); fi
+fi
 verilator --binary --timing -O3 -j ${JOBS:-2} --output-split 20000 -Wno-fatal -Wno-lint -Wno-style -Wno-MULTIDRIVEN -Wno-BLKANDNBLK $DEFS +define+MISTER_CHAMELEON96=1 \
   -I. -Itg68k -I"$H" --top-module tb_chipram -Mdir "$O/objc${TAG}" -o vchip "$H/tb_chipram.v" ${BRIDGE:-ch96/chipram_ch96.sv} ch96/rom_ch96.sv "$PS/psram.sv" "$PS/psram_pair.sv" "$PS/psram_cal3.sv" "$PS/psram_dps.sv" "$PS/sim/aps6404l_model.sv" \
   $F "$C/beam.v" "$C/copper_s.v" "$C/fifo_s.v" "${FLOPPY[@]}" "$C/userio_s.v" "$H/stubs.v" "$O/tg68.v" > "$O/buildc${TAG}.log" 2>&1 || { grep -m9 '%Error' "$O/buildc${TAG}.log"; exit 1; }

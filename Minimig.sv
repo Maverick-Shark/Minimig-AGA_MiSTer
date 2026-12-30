@@ -7,6 +7,10 @@
 module emu
 (
 `ifdef MISTER_CHAMELEON96
+`ifdef MINIMIG_RAM2
+    output wire chip_clk,
+    `include "rtl/ch96/ram2/chip_ports.vh"
+`endif
 	`include "template/sys/emu_ports.vh"
 `else
 	`include "sys/emu_ports.vh"
@@ -498,8 +502,14 @@ wire [15:0] pk_dma_data, chipram_q;
 assign ram_dout1  = 16'd0;
 assign ram_ready1 = 1'b0;
 
+`ifdef MINIMIG_RAM2
+assign chip_clk = clk_ram;
+`endif
 chipram_top_ch96 chipram
 (
+`ifdef MINIMIG_RAM2
+    `include "rtl/ch96/ram2/chip_connect.vh"
+`endif
 	.clk_ram(clk_ram), .clk_cap(clk_cap), .locked(locked), .ready(chipram_ready), .cal_busy(cal_busy),
 	.cck(cck),
 	.pk_dma(pk_dma), .pk_dma_we(pk_dma_we), .pk_dma_dsk(pk_dma_dsk), .pk_dma_addr(pk_dma_addr), .pk_dma_len(pk_dma_len), .pk_dma_data(pk_dma_data),

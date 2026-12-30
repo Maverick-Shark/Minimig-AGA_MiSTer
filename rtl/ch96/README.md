@@ -1,5 +1,7 @@
 # Minimig-AGA for Chameleon96
 
+See [the ch96_chip RAM2 experiment](ram2/README.md) for the alternative build.
+
 **Experimental build for the dual PSRAM add-on.** Install a Chameleon96 Main dated
 26 December 2026 or newer. Older versions can try to use addresses beyond the board's
 512 MiB of DDR3L. Use a board image reserving the upper 256 MiB for the FPGA.

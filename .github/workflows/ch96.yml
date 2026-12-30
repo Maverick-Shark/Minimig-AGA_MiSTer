@@ -1,13 +1,9 @@
 name: ch96
 
-# GitHub runs "schedule" and shows "Run workflow" only for workflows on the
-# repository's default branch, currently MiSTer. Push builds target this port only.
 on:
-  schedule:
-    - cron: '11 4 * * *'          # every night (UTC)
-  workflow_dispatch:              # Actions > ch96 > Run workflow
+  workflow_dispatch:
   push:
-    branches: [ch96_new]
+    branches: [ch96_chip]
     paths-ignore: ['releases/**', '**.md', 'docs/**']
 
 permissions:
@@ -17,8 +13,7 @@ jobs:
   ch96:
     uses: teiram/Template_MiSTer_ch96/.github/workflows/ch96-core.yml@master
     with:
-      revision: Minimig_ch96      # .qsf to compile
-      core: Minimig-AGA           # -> releases/Minimig-AGA_YYYYMMDD_ch96.rbf
-      branch: ch96_new
-      # No nightly merge of MiSTer-devel: the port changes Agnus, the CPU wrapper and the
-      # memory path, and a merge has to be tested on the board first.
+      revision: Minimig_chip
+      core: Minimig-AGA-Chip
+      branch: ch96_chip
+      update_submodules: false

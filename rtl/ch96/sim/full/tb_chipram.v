@@ -66,7 +66,15 @@ module tb_chipram;
 	reg clk50=0; always #10 clk50=~clk50; real phi=1.101; reg cap=0; always @(clk) cap <= #(phi) clk;
 	wire pen,upd; reg pdone=1; always @(posedge pen) begin @(posedge clk50); pdone=0; phi=phi+(upd?0.22026:-0.22026); #25 pdone=1; end
 	wire r1,w1,r2,w2,y1,y2,rt,ru,dt; wire [22:0] pca; wire [1:0] pcw; wire [15:0] pci,o1,o2; wire [2:0] cc_,cst_; wire n1,n2; wire [3:0] so1,se1,si1,so2,se2,si2;
-	psram_pair #(.PWRUP_CYCLES(2000),.RST_CYCLES(400),.MID_CYCLES(20)) pair(.clk(clk),.clk_cap(cap),.init(pinit),.cap_sel(cc_),.rd(brd),.we(bwe),.len(bln),.addr(bad_),.be(bbe),.din(bdi),.ready(bry),.q(bq),.qvalid(bqv),.qidx(bqi),
+`ifdef TEST_RAM2
+`include "ram2.vh"
+`endif
+	psram_pair #(.PWRUP_CYCLES(2000),.RST_CYCLES(400),.MID_CYCLES(20)) pair(.clk(clk),.clk_cap(cap),.init(pinit),.cap_sel(cc_),.rd(brd),.we(bwe),.len(bln),.addr(bad_),.be(bbe),.din(bdi),.ready(bry),
+`ifdef TEST_RAM2
+        .q(rescue_q),.qvalid(rescue_v),.qidx(rescue_idx),
+`else
+        .q(bq),.qvalid(bqv),.qidx(bqi),
+`endif
 		.cal_busy(cb),.cal_addr(pca),.cal_wtbt(pcw),.cal_din(pci),.cal_rd1(r1),.cal_we1(w1),.cal_rd2(r2),.cal_we2(w2),.cal_ready1(y1),.cal_ready2(y2),.cal_dout1(o1),.cal_dout2(o2),
 		.ce1_n(n1),.sio1_out(so1),.sio1_oe(se1),.sio1_in(si1),.ce2_n(n2),.sio2_out(so2),.sio2_oe(se2),.sio2_in(si2));
 	psram_cal3 #(.BASE_ADDR(23'h3f0000),.N_WORDS(4),.PASSES(1),.S(16)) cal(.clk(clk),.rst_n(~pinit),.recal(1'b0),.ready1(y1),.dout1(o1),.rd1(r1),.we1(w1),.ready2(y2),.dout2(o2),.rd2(r2),.we2(w2),
@@ -116,6 +124,10 @@ module tb_chipram;
         #300 pinit=0; wait(cd);
 		if (cf) $fatal(1,"PSRAM pair calibration failed");
 		for(ii=0;ii<4194304;ii=ii+1) begin p1.mem.mem[ii]=mem[ii][15:8]; p2.mem.mem[ii]=mem[ii][7:0]; end
+`ifdef TEST_RAM2
+        for(ii=0;ii<1048576;ii=ii+4)
+            ram2_mem.mem[64'h03400000+ii/4] = {mem[ii+3],mem[ii+2],mem[ii+1],mem[ii]};
+`endif
 		rst_n=1; repeat(40) @(posedge clk28);
 		host(1,1); host(3,aga?8'h18:8'h08); host(4,cpu_t);
 `ifdef ADF_TEST

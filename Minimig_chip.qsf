@@ -1,0 +1,2 @@
+# The original Minimig_ch96 revision still builds the unmodified PSRAM path.
+source rtl/ch96/ram2/project.tcl

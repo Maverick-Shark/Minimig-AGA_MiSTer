@@ -2,6 +2,9 @@
 // lockstep PSRAM pair, calibration with retries.
 
 module chipram_top_ch96 (
+`ifdef MINIMIG_RAM2
+    `include "rtl/ch96/ram2/chip_ports.vh"
+`endif
 	input  wire        clk_ram,
 	input  wire        clk_cap,
 	input  wire        locked,
@@ -46,7 +49,7 @@ module chipram_top_ch96 (
 	end
 	reg init = 1'b1;
 	always @(posedge clk_ram) init <= ~lk[2] | (rtime != 0);
-	assign ready = cal_done & ~cal_fail & ~init;
+	wire calibrated = cal_done & ~cal_fail & ~init;
 
 	wire        m_rd, m_we, m_ready, m_qvalid;
 	wire  [1:0] m_len, m_be, m_qidx;
@@ -70,9 +73,33 @@ module chipram_top_ch96 (
 	wire        cal_rd1, cal_we1, cal_rd2, cal_we2, cal_ready1, cal_ready2;
 	wire  [2:0] cap_c;
 
+`ifdef MINIMIG_RAM2
+    wire clear_write, pair_valid;
+    wire [22:0] clear_addr;
+    wire [15:0] pair_q;
+    wire [1:0] pair_idx;
+    ram2_chip mirror (
+        .clk(clk_ram), .calibrated(calibrated), .ready(ready),
+        .rd(m_rd), .we(m_we), .addr(m_addr), .len(m_len), .be(m_be), .din(m_din),
+        .pair_ready(m_ready), .clear_write(clear_write), .clear_addr(clear_addr),
+        .pair_q(pair_q), .pair_valid(pair_valid), .pair_idx(pair_idx),
+        .q(m_q), .valid(m_qvalid), .idx(m_qidx),
+        .address(chip_address), .burstcount(chip_burst), .byteenable(chip_be),
+        .read(chip_read), .write(chip_write), .writedata(chip_wdata),
+        .waitrequest(chip_wait), .readdata(chip_data), .readdatavalid(chip_valid), .bypass()
+    );
+`else
+    assign ready = calibrated;
+`endif
 	psram_pair pair (
 		.clk(clk_ram), .clk_cap(clk_cap), .init(init), .cap_sel(cap_c),
+`ifdef MINIMIG_RAM2
+        .rd(m_rd), .we(m_we | clear_write), .len(clear_write ? 2'd1 : m_len),
+        .addr(clear_write ? clear_addr : m_addr), .be(m_be), .din(clear_write ? 32'd0 : m_din),
+        .ready(m_ready), .q(pair_q), .qvalid(pair_valid), .qidx(pair_idx),
+`else
 		.rd(m_rd), .we(m_we), .len(m_len), .addr(m_addr), .be(m_be), .din(m_din), .ready(m_ready), .q(m_q), .qvalid(m_qvalid), .qidx(m_qidx),
+`endif
 		.cal_busy(cal_busy), .cal_addr(cal_addr), .cal_wtbt(cal_wtbt), .cal_din(cal_din),
 		.cal_rd1(cal_rd1), .cal_we1(cal_we1), .cal_rd2(cal_rd2), .cal_we2(cal_we2),
 		.cal_ready1(cal_ready1), .cal_ready2(cal_ready2), .cal_dout1(cal_dout1), .cal_dout2(cal_dout2),
