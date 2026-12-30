@@ -12,6 +12,10 @@ set sdc [chip_read_file Minimig_ch96.sdc]
 set sdc [chip_replace $sdc {-from $clk_114 -to $clk_114 1.60} {-from $clk_114 -to $clk_114 2.00}]
 set sdc [chip_replace $sdc {-from $clk_28  -to $clk_114 1.85} {-from $clk_28  -to $clk_114 2.15}]
 set sdc [chip_replace $sdc {-from $clk_28 -to $clk_28 1.0} {-from $clk_28 -to $clk_28 1.5}]
+# The early CPU address crosses from the 28 MHz chipset to the PSRAM
+# bridge. Its registered mux also feeds the mirror FIFO and valid bits.
+set sdc [chip_replace $sdc {-from $clk_ram -to $clk_ram 0.55} {-from $clk_ram -to $clk_ram 0.95
+    set_clock_uncertainty -add -setup -from $clk_28 -to $clk_ram 1.50}]
 chip_write_file Minimig_chip.sdc $sdc
 set qsf [chip_replace [chip_read_file Minimig_ch96.qsf] {SDC_FILE Minimig_ch96.sdc} {SDC_FILE Minimig_chip.sdc}]
 eval [chip_replace $qsf {source template/sys/hps_ch96.tcl} $hps]
