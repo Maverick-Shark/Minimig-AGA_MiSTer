@@ -40,3 +40,4 @@ c5_pin_model_dump.txt
 
 /sys_top_chip.v
 /sys_chip.qip
+/Minimig_chip.sdc

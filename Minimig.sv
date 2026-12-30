@@ -747,9 +747,17 @@ wire        low2_read, low2_write;
 wire [63:0] low2_writedata, low2_readdata;
 wire        low2_readdatavalid, low2_waitrequest;
 
+// Shorten the request/ready path through the two cascaded arbiters.
+// Only these clients qualify waitrequest with their request strobes.
+`ifdef MINIMIG_RAM2
+localparam EARLY_IO_READY = 1;
+`else
+localparam EARLY_IO_READY = 0;
+`endif
+
 `ifdef MISTER_CHAMELEON96
 // Give Kickstart priority over the shared I/O and RTG blitter port.
-a2065_ddram_arbiter rom_arb
+a2065_ddram_arbiter #(.EARLY_READY(EARLY_IO_READY)) rom_arb
 (
 	.clk(clk_114), .rst(reset_d),
 	.m0_address(romm_address), .m0_burstcount(romm_burstcount), .m0_read(romm_read), .m0_readdata(romm_readdata), .m0_readdatavalid(romm_readdatavalid),
@@ -807,7 +815,7 @@ wire        rtg_mem_read, rtg_mem_write;
 wire [63:0] rtg_mem_writedata, rtg_mem_readdata;
 wire        rtg_mem_readdatavalid, rtg_mem_waitrequest;
 
-a2065_ddram_arbiter #(.FAIR(1)) rtg_arb
+a2065_ddram_arbiter #(.FAIR(1), .EARLY_READY(EARLY_IO_READY)) rtg_arb
 (
 	.clk             (clk_114),
 	.rst             (reset_d),

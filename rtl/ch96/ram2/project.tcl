@@ -6,4 +6,12 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/ch96/ram2/ram2_chip.sv
 set hps [chip_read_file template/sys/hps_ch96.tcl]
 set hps [chip_replace $hps {[file dirname [info script]]} template/sys]
 set hps [chip_replace $hps {[file join $hps_ch96_dir sys.qip]} sys_chip.qip]
-eval [chip_replace [chip_read_file Minimig_ch96.qsf] {source template/sys/hps_ch96.tcl} $hps]
+# Additional setup margin during placement only. Do not change the
+# analysed clock periods, hold checks or post-fit release thresholds.
+set sdc [chip_read_file Minimig_ch96.sdc]
+set sdc [chip_replace $sdc {-from $clk_114 -to $clk_114 1.60} {-from $clk_114 -to $clk_114 2.00}]
+set sdc [chip_replace $sdc {-from $clk_28  -to $clk_114 1.85} {-from $clk_28  -to $clk_114 2.15}]
+set sdc [chip_replace $sdc {-from $clk_28 -to $clk_28 1.0} {-from $clk_28 -to $clk_28 1.5}]
+chip_write_file Minimig_chip.sdc $sdc
+set qsf [chip_replace [chip_read_file Minimig_ch96.qsf] {SDC_FILE Minimig_ch96.sdc} {SDC_FILE Minimig_chip.sdc}]
+eval [chip_replace $qsf {source template/sys/hps_ch96.tcl} $hps]

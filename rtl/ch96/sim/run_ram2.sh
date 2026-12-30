@@ -5,6 +5,8 @@ out=${OUT:-$(mktemp -d)}
 mkdir -p "$out"
 iverilog -g2012 -s tb_slots -o "$out/slots" rtl/ch96/sim/tb_slots.sv rtl/ch96/chipram_ch96.sv
 vvp "$out/slots"
+iverilog -g2012 -s tb_io_ready -o "$out/ready" rtl/ch96/sim/tb_io_ready.sv rtl/A2065/a2065_ddram_arbiter.v
+vvp "$out/ready"
 # Quartus accepts a procedural assignment to this untyped SV port.
 # Give the Icarus copy an explicit variable type.
 sed -E 's/output +\[7:0\] ram_bcnt/output reg [7:0] ram_bcnt/' template/sys/ddr_svc.sv > "$out/ddr_svc.sv"

@@ -30,7 +30,8 @@ module a2065_ddram_arbiter #(
     parameter DATA_W  = 64,
     parameter BURST_W = 8,
     parameter BYTE_W  = 8,
-    parameter FAIR    = 0
+    parameter FAIR    = 0,
+    parameter EARLY_READY = 0
 )(
     input  wire                clk,
     input  wire                rst,
@@ -161,13 +162,23 @@ module a2065_ddram_arbiter #(
     // which in turn would keep it held off — a deadlock that never lets the
     // 68k reach fast RAM. Only a master that genuinely cannot have the bus
     // right now is stalled.
-    assign m0_waitrequest = busy ?
-                              (owner == M0 ? s_waitrequest : 1'b1) :
-                              (choose_m0 ? s_waitrequest : 1'b1);
-
-    assign m1_waitrequest = busy ?
-                              (owner == M1 ? s_waitrequest : 1'b1) :
-                              (choose_m1 ? s_waitrequest : 1'b1);
+    // For request-driven masters, compute each stall assuming that master
+    // is requesting. Its own request can then no longer feed through the
+    // downstream arbiter and back into its state logic. During an active
+    // transfer these equations reduce to the original priority rules.
+    generate if (EARLY_READY) begin : early
+        wire block0 = FAIR && m1_req && last_owner == M0;
+        wire block1 = m0_req && (!FAIR || last_owner == M1);
+        assign m0_waitrequest = s_waitrequest || (busy ? owner == M1 : block0);
+        assign m1_waitrequest = s_waitrequest || (busy ? owner == M0 : block1);
+    end else begin : normal
+        assign m0_waitrequest = busy ?
+                                  (owner == M0 ? s_waitrequest : 1'b1) :
+                                  (choose_m0 ? s_waitrequest : 1'b1);
+        assign m1_waitrequest = busy ?
+                                  (owner == M1 ? s_waitrequest : 1'b1) :
+                                  (choose_m1 ? s_waitrequest : 1'b1);
+    end endgenerate
 
     assign m0_readdata       = s_readdata;
     assign m1_readdata       = s_readdata;
