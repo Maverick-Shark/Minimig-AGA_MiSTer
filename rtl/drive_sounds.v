@@ -127,10 +127,10 @@ always @(posedge clk) begin
 			v <= v + 1'd1;
 		end
 		2: if (ddr_dout_ready) begin
-			line[v] <= ddr_dout;
-			smp <= ddr_dout[{at[1:0], 4'b0000} +: 16];
-			p <= 4;
+			line[v] <= ddr_dout;   // the sample comes from line_q two clocks later: DDR3 data arrives late in the clock
+			p <= 6;
 		end
+		6: p <= 3;
 		3: begin
 			smp <= line_q[{at[1:0], 4'b0000} +: 16];
 			p <= 4;

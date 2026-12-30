@@ -366,12 +366,20 @@ always @(posedge clk) begin
 end
 assign cpu_ack_l = (cpu_sm_state == CPU_SM_WAIT) && long_candidate;
 
+// The acknowledge stands apart from the state machine: it is the longest way out of the tag RAMs.
+// A hit, a line read in advance or the first word of a fill raises it. It falls when the CPU
+// lowers its request.
+always @(posedge clk) begin
+  if (rst) cpu_ack <= 1'b0;
+  else     cpu_ack <= cpu_cs && (cpu_ack || (cpu_sm_state == CPU_SM_FILL1 && sdr_read_ack) ||
+                      (cpu_sm_state == CPU_SM_READ && (rd_i0 || rd_i1 || rd_d0 || rd_d1 || ln_take)));
+end
+
 // cpu side state machine
 always @ (posedge clk) begin
   if (rst) begin
     fill              <= 1'b0;
     wb_en             <= 1'b0;
-    cpu_ack           <= 1'b0;
     cpu_sm_long       <= 1'b0;
     cpu_sm_w2         <= 1'b0;
     cpu_sm_state      <= CPU_SM_INIT;
@@ -484,15 +492,12 @@ always @ (posedge clk) begin
         end else if (i_hit) begin
           // data is already in instruction cache way 0
           // data is already in instruction cache way 1
-          cpu_ack <= 1'b1;
           cpu_sm_itag_we <= 1'b1;
           cpu_sm_state <= CPU_SM_WAIT;
         end else if (d_hit) begin
-          cpu_ack <= 1'b1;
           cpu_sm_dtag_we <= 1'b1;
           cpu_sm_state <= CPU_SM_WAIT;
         end else if (ln_take) begin
-          cpu_ack   <= 1'b1;
           buf_take  <= 1'b1;
           cpu_sm_dtag_we   <= 1'b1;
           cpu_sm_dline0_we <=  dtag_lru;
@@ -520,7 +525,6 @@ always @ (posedge clk) begin
 `ifdef MISTER_CHAMELEON96
           use_data_way <= 1'b0;
 `endif
-          cpu_ack <= 1'b1;
           if (cache_inhibit || (!cpu_ir && !cc_den)) begin
             fill_active  <= 1'b0;
             cpu_sm_state <= CPU_SM_FILLW;
@@ -619,8 +623,6 @@ always @ (posedge clk) begin
     if (fill_active && snoop_act
         && (snoop_adr[10:3] == fill_idx) && (snoop_adr[28:11] == fill_tag))
       fill_snooped <= 1'b1;
-    // when CPU lowers its request signal, lower ack too
-    if (!cpu_cs) cpu_ack <= 1'b0;
   end
 end
 
