@@ -110,7 +110,7 @@ module fastchip
 
 localparam NATIVE_CD32 = 1;
 
-assign sel_ack = sel_akiko  | sel_ide   | sel_rtg   | sel_gayle;
+assign sel_ack = sel_akiko  | ide_area  | sel_rtg   | gayle_area;
 assign ready   = sel_akiko  | ide_ready | rtg_ready;
 assign dout    = akiko_dout | ide_dout  | rtg_dout;
 
@@ -230,8 +230,17 @@ akiko_hps_bridge akiko_hps_bridge
 	.nvr_dirty_out(akiko_uio_nvr_dirty)
 );
 
-wire sel_ide   = ide_ena && sel && addr[23:16] ==  8'b1101_1010;       //IDE registers at $DA0000 - $DAFFFF	
-wire sel_gayle = ide_ena && sel && addr[23:12] == 12'b1101_1110_0001;  //GAYLE registers at $DE1000 - $DE1FFF
+wire ide_area   = ide_ena && sel && addr[23:16] ==  8'b1101_1010;       //IDE registers at $DA0000 - $DAFFFF	
+wire gayle_area = ide_ena && sel && addr[23:12] == 12'b1101_1110_0001;  //GAYLE registers at $DE1000 - $DE1FFF
+
+// The IDE buffer and the Gayle ID counter move on when the access ends, but a fast CPU can start the next access on the
+// clock after it took a word, with no idle clock in between: "move.w (a0),d0 / move.w (a0),d1" got the same word twice.
+// End the access here once the CPU has taken it, and hold the next one until the next word is at the output (two
+// clocks). The two halves of a longword are one access: longword is set in the first half only.
+reg  [1:0] ide_gap = 0;
+always @(posedge clk_sys) ide_gap <= {ide_gap[0], ide_ready & ~longword};
+wire sel_ide   = ide_area   & ~|ide_gap;
+wire sel_gayle = gayle_area & ~|ide_gap;
 
 reg ide_ack;
 always @(posedge clk_sys) ide_ack <= (sel_ide | sel_gayle);
@@ -250,7 +259,7 @@ gayle gayle
 	.data_in(din),
 	.data_out(ide_dout),
 	.rd(rnw & uds),
-	.wr(~rnw & uds),
+	.wr(~rnw & uds & ~|ide_gap), // a write counts when wr rises
 	.sel_ide(sel_ide),
 	.sel_gayle(sel_gayle),
 	.irq(ide_irq),

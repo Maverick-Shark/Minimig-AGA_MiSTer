@@ -39,14 +39,17 @@ module tb_fast;
     wire fast_sel, fast_uds, fast_rnw, ide_wait;
     wire [5:0] request;
     wire [15:0] ide_out;
-    wire ide_sel = fast_sel && ca[23:16] == 8'hda;
+    wire ide_area = fast_sel && ca[23:16] == 8'hda;
+    reg [1:0] ide_gap = 0;
+    wire ide_sel = ide_area && !ide_gap;
+    wire ide_ready = ack && ide_sel && !(ide_wait && fast_rnw);
     reg ack = 0, host_wr = 0, served = 0;
     reg [4:0] host_addr = 0;
     reg [15:0] host_data = 0;
-    always @(posedge sys) ack <= ide_sel;
+    always @(posedge sys) begin ack <= ide_sel; ide_gap <= {ide_gap[0], ide_ready && !lw}; end
     gayle disk(
         .clk(sys), .reset(!reset_n), .addr(ca), .data_in(cd), .data_out(ide_out),
-        .rd(fast_rnw && !fast_uds), .wr(!fast_rnw && !fast_uds),
+        .rd(fast_rnw && !fast_uds), .wr(!fast_rnw && !fast_uds && !ide_gap),
         .sel_ide(ide_sel), .sel_gayle(1'b0), .nrdy(ide_wait), .longword(lw),
         .ide_req(request), .ide_address(host_addr), .ide_write(host_wr),
         .ide_writedata(host_data), .ide_read(1'b0)
@@ -124,8 +127,8 @@ module tb_fast;
         .chip_addr(ca), .chip_as(as_n), .chip_rw(rw), .chip_din(cd),
         .chip_dout(rom[ca[11:1]]), .chip_dtack(as_n), .chip_ipl(3'b111),
         .chip32_en(1'b0), .chip_dout2(16'd0),
-        .fastchip_dout(ide_out), .fastchip_selack(ide_sel),
-        .fastchip_ready(ack && ide_sel && !(ide_wait && fast_rnw)),
+        .fastchip_dout(ide_out), .fastchip_selack(ide_area),
+        .fastchip_ready(ide_ready),
         .fastchip_sel(fast_sel), .fastchip_uds(fast_uds), .fastchip_rnw(fast_rnw),
         .fastchip_lw(lw), .cdtv_mode(1'b0), .ar_on(1'b0),
         .cdtv_din(16'd0), .cdtv_selack(1'b0), .z2ram_ena(z2),
