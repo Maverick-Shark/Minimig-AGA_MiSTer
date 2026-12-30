@@ -140,6 +140,10 @@ set_false_path -from {*|emu|minimig|CPU1|halt}
 
 set_multicycle_path -setup 2 -from $clk_28 -to $clk_114
 set_multicycle_path -hold  1 -from $clk_28 -to $clk_114
+# Minimig.sv finds the CPU clock edge inside clk_114 from the edge of c1, one clk_114 cycle after it changes
+set phase_in [get_registers {*|emu|c1d* *|emu|div[*]}]
+set_multicycle_path -setup 1 -from [get_registers {*|emu|amiga_clk|c1}] -to $phase_in
+set_multicycle_path -hold  0 -from [get_registers {*|emu|amiga_clk|c1}] -to $phase_in
 set_multicycle_path -from {*|emu|cpu_wrapper|cycles|hold} -to {*|emu|ram2|*} -setup 1
 set_multicycle_path -from {*|emu|cpu_wrapper|cycles|hold} -to {*|emu|ram2|*} -hold 0
 set_multicycle_path -from {*|emu|cpu_wrapper|inflight} -to {*|emu|ram2|*} -setup 1
