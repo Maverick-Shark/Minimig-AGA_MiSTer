@@ -152,7 +152,7 @@ set_multicycle_path -from $clk_114 -to {*|ascal|*} -hold 1
 
 if {[string equal "quartus_fit" $::TimeQuestInfo(nameofexecutable)]} {
 	# Reserve extra routing margin in the DDR domain during fitting only.
-	set_clock_uncertainty -add -setup -from $clk_114 -to $clk_114 1.40
+	set_clock_uncertainty -add -setup -from $clk_114 -to $clk_114 1.60
 	set_clock_uncertainty -add -hold -from $clk_114 -to $clk_114 0.100
 	set_clock_uncertainty -add -hold -from $clk_28 -to $clk_114 0.100
 	# TG68K register selection feeds the DDR write staging and byte enables.
