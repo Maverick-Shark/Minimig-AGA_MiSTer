@@ -74,7 +74,14 @@ wire  [7:0] uart_mode;
 
 reg [2:0] mister_floppy_status;
 
-hps_io #(.CONF_STR(CONF_STR), .CONF_STR_BRAM(0)) hps_io
+// The text above ends in the build date. In logic cells every day would give another fit, with other
+// timing. On the Chameleon96 it is in a block RAM, so the same source gives the same fit on any day.
+`ifdef MISTER_CHAMELEON96
+localparam CONF_BRAM = 1;
+`else
+localparam CONF_BRAM = 0;
+`endif
+hps_io #(.CONF_STR(CONF_STR), .CONF_STR_BRAM(CONF_BRAM)) hps_io
 (
 	.clk_sys(clk_sys),
 	.HPS_BUS({HPS_BUS[45:42],ce_pix,HPS_BUS[40:0]}),
