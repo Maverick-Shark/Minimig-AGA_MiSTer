@@ -19,6 +19,8 @@ reg [28:1] cpu_addr = 0;
 reg cpu_cs = 1'b0, cpu_u = 1'b0, cpu_l = 1'b0;
 reg [1:0] cpu_state = 2'd0;
 reg [15:0] cpu_wr = 16'd0;
+reg cpu_long = 0, cpu_pair = 0, cpu_shared = 0;
+reg [15:0] cpu_low = 0;
 wire [15:0] cpu_rd, cpu_rd_hi;
 wire ramready, ramready_l;
 
@@ -82,11 +84,11 @@ ddram_ctrl dut
 	.cpuU(cpu_u),
 	.cpuWR(cpu_wr),
 	.cpuRD(cpu_rd),
-	.ramshared(1'b0),
-	.cpuLong(1'b0),
+	.ramshared(cpu_shared),
+	.cpuLong(cpu_long),
 	.ramready(ramready),
-	.cpuLong1(1'b0),
-	.cpuWR_lo(16'd0),
+	.cpuLong1(cpu_pair),
+	.cpuWR_lo(cpu_low),
 	.cpuRD_hi(cpu_rd_hi),
 	.ramready_l(ramready_l),
 	.dmaAddr(28'd0),
@@ -264,6 +266,47 @@ initial begin
 		$fatal(1, "held barrier request acknowledged %0d times", ack_count);
 
 `ifdef MISTER_CHAMELEON96
+	// Back-to-back transfers with one deselected clock between them.
+	// Merge two 020 writes, then queue one complete 030 longword.
+	cpu_long = 1;
+	cpu_write(28'h8000020, 16'h1122);
+	cpu_long = 0;
+	cpu_write(28'h8000021, 16'h3344);
+	cpu_long = 1;
+	cpu_pair = 1;
+	cpu_low = 16'h7788;
+	cpu_write(28'h8000022, 16'h5566);
+	cpu_pair = 0;
+	cpu_long = 0;
+	barrier();
+	secondary_read(29'h03000008, got64);
+	if (got64 !== 64'h7788556633441122)
+		$fatal(1, "wrong split or paired word: %016h", got64);
+
+	// A nonmatching write flushes the high half with the low lanes off.
+	cpu_long = 1;
+	cpu_write(28'h8000020, 16'h99aa);
+	cpu_long = 0;
+	cpu_write(28'h8000022, 16'hbbcc);
+	barrier();
+	secondary_read(29'h03000008, got64);
+	if (got64 !== 64'h7788bbcc334499aa)
+		$fatal(1, "staged high word overwrote adjacent data: %016h", got64);
+
+	// CPU bytes in the HPS file-share window use swapped byte lanes.
+	cpu_shared = 1;
+	cpu_l = 1;
+	cpu_write(28'h03ffa004, 16'hcd00);
+	cpu_l = 0;
+	cpu_u = 1;
+	cpu_write(28'h03ffa004, 16'h00ef);
+	cpu_u = 0;
+	cpu_shared = 0;
+	barrier();
+	secondary_read(29'h033fe801, got64);
+	if (got64[15:0] !== 16'hefcd)
+		$fatal(1, "shared DDR byte lanes: %016h", got64);
+	$display("Chameleon96 DDR write staging checks passed");
 	check_window(29'h10000000, 32'h18000000, 16'h1020);
 	check_window(29'h103ffffe, 32'h183ffffe, 16'h3040);
 	check_window(29'h10400000, 32'h18400000, 16'h5060);

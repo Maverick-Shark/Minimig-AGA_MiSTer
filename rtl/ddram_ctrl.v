@@ -159,19 +159,52 @@ reg   [1:0] stg_b;
 reg        write_ena;
 wire        wq_pop;
 
-wire [15:0] w_dat  = ramshared ? {cpuWR[7:0],cpuWR[15:8]} : cpuWR;
-wire  [1:0] w_be   = ramshared ? ~{cpuL, cpuU} : ~{cpuU, cpuL};
-wire        w_new  = ramsel && (cpustate == 3) && (cache_ack | cache_idle) && ~write_ena;
+// Keep the TG68K register file and address decoder out of the queue's
+// compare, merge and byte-enable logic. Sample the whole request together
+// as the cache looks up its tags. A normal write completes on the same
+// 114 MHz edge as a cache hit, before the next 28 MHz CPU edge.
+`ifdef MISTER_CHAMELEON96
+(* preserve *) reg [28:1] w_addr;
+(* preserve *) reg [15:0] w_dat, w_dat_lo;
+(* preserve *) reg  [1:0] w_be;
+(* preserve *) reg        w_long, w_pair, w_write, w_selected, w_allowed;
+always @(posedge sysclk) begin
+	w_addr     <= cpuAddr;
+	w_dat      <= ramshared ? {cpuWR[7:0],cpuWR[15:8]} : cpuWR;
+	w_dat_lo   <= cpuWR_lo;
+	w_be       <= ramshared ? ~{cpuL, cpuU} : ~{cpuU, cpuL};
+	w_long     <= cpuLong && !ramshared;
+	w_pair     <= cpuLong1 && !ramshared;
+	w_write    <= cpustate == 3;
+	w_allowed  <= cache_ack | cache_idle;
+	w_selected <= reset_n && cache_rst && ramsel;
+end
+// A stall holds the CPU request stable. Drop a cancelled request and
+// retire write_ena on the original deselect edge, also on back-to-back writes.
+wire w_sel = w_selected && ramsel;
+`else
+wire [28:1] w_addr = cpuAddr;
+wire [15:0] w_dat = ramshared ? {cpuWR[7:0],cpuWR[15:8]} : cpuWR;
+wire [15:0] w_dat_lo = cpuWR_lo;
+wire  [1:0] w_be = ramshared ? ~{cpuL, cpuU} : ~{cpuU, cpuL};
+wire w_long = cpuLong && !ramshared;
+wire w_pair = cpuLong1 && !ramshared;
+wire w_write = cpustate == 3;
+wire w_allowed = cache_ack | cache_idle;
+wire w_sel = ramsel;
+`endif
+
+wire        w_new  = w_sel && w_write && w_allowed && ~write_ena;
 wire        w_room = (wq_n != WQN);
-wire        w_lo   = stg_v && (cpuAddr[28:2] == stg_a) && cpuAddr[1];
-wire        w_hi   = ~stg_v && cpuLong && ~cpuAddr[1] && ~ramshared;
-wire        w_l1n  = ~stg_v && cpuLong1 && ~cpuAddr[1] && ~ramshared;
-wire        stg_fl = stg_v && ramsel && ~write_ena && ~((cpustate == 3) && (cpuAddr[28:2] == stg_a) && cpuAddr[1]);
-wire [28:2] q_pa   = stg_v ? stg_a : cpuAddr[28:2];
-wire [15:0] q_pdh  = stg_v ? stg_d : cpuAddr[1] ? 16'd0 : w_dat;
-wire [15:0] q_pdl  = (stg_v | cpuAddr[1]) ? w_dat : cpuWR_lo;
-wire  [1:0] q_pbh  = stg_v ? stg_b : cpuAddr[1] ? 2'b00 : w_be;
-wire  [1:0] q_pbl  = stg_v ? (stg_fl ? 2'b00 : w_be) : cpuAddr[1] ? w_be : w_l1n ? 2'b11 : 2'b00;
+wire        w_lo   = stg_v && (w_addr[28:2] == stg_a) && w_addr[1];
+wire        w_hi   = ~stg_v && w_long && ~w_addr[1];
+wire        w_l1n  = ~stg_v && w_pair && ~w_addr[1];
+wire        stg_fl = stg_v && w_sel && ~write_ena && ~(w_write && w_lo);
+wire [28:2] q_pa   = stg_v ? stg_a : w_addr[28:2];
+wire [15:0] q_pdh  = stg_v ? stg_d : w_addr[1] ? 16'd0 : w_dat;
+wire [15:0] q_pdl  = (stg_v | w_addr[1]) ? w_dat : w_dat_lo;
+wire  [1:0] q_pbh  = stg_v ? stg_b : w_addr[1] ? 2'b00 : w_be;
+wire  [1:0] q_pbl  = stg_v ? (stg_fl ? 2'b00 : w_be) : w_addr[1] ? w_be : w_l1n ? 2'b11 : 2'b00;
 
 wire [28:2] wh_a  = wq_a[wq_h];
 wire [15:0] wh_dh = wq_dh[wq_h];
@@ -225,7 +258,7 @@ always @ (posedge sysclk) begin
 			end
 			else if(w_hi) begin
 				stg_v     <= 1;
-				stg_a     <= cpuAddr[28:2];
+				stg_a     <= w_addr[28:2];
 				stg_d     <= w_dat;
 				stg_b     <= w_be;
 				write_ena <= 1;

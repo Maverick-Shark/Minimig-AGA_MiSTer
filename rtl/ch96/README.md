@@ -97,6 +97,15 @@ They do not establish which instruction caused a particular AmigaOS alert.
 Alert `8000000B` means a Line-F exception. The task address identifies the
 task, not the faulting instruction.
 
+### DDR write timing
+
+The controller samples the address, both data halves, byte enables and
+transfer type together during cache lookup. The next 114 MHz edge handles
+the queue and longword merge. This separates TG68K register selection from
+the queue logic without changing the DDR address map or CPU clock.
+`run_memory.sh` checks split 020 writes, paired 030 writes, interruption
+between the halves of a longword and the byte order of the HPS share.
+
 ### Incomplete reads in Main
 
 At Main revision `d98ab96`, a short file read can leave bytes from a previous
