@@ -58,9 +58,10 @@ def vectors(irq=True):
 
 
 # ---------------------------------------------------------------------------- random programs
-def gen_random(out, seed, mb, c030, system):
+def gen_random(out, seed, mb, c030, system, parts=False):
     """Code in Fast RAM, Chip RAM and ROM. The data windows share cache sets, touch the ends of the
-    board and cross $7FFFFF/$800000. SYSTEM adds bitplane and sprite DMA, and blits from the copper."""
+    board and cross $7FFFFF/$800000. SYSTEM adds bitplane and sprite DMA, and blits from the copper.
+    PARTS returns the pieces for board/boardtest.py and writes nothing."""
     R = random.Random(seed * 1000 + mb)
     top = 0x200000 + (mb << 20)
     W = []                                          # data windows, 128 bytes each
@@ -220,6 +221,22 @@ def gen_random(out, seed, mb, c030, system):
     vec, traps = vectors()
     calls = '\n'.join(f'\tjsr blk{b}' for b in order)
     code = '\n'.join(L)
+    irq = f'''irq:	movem.l %d0-%d3/%a0-%a1,-(%sp)
+	lea {W[0]},%a0
+	addq.l #1,{base+0x3000}
+	move.l (%a0),%d0
+	add.l %d0,{base+0x3004}
+	lea {base+0x3010},%a1
+	moveq #6,%d2
+.Li:	move.l (%a1),%d3
+	add.l %d2,%d3
+	move.l %d3,(%a1)+
+	dbra %d2,.Li
+	move.w #0x7fff,0xdff09c
+	movem.l (%sp)+,%d0-%d3/%a0-%a1
+	rte'''
+    fastb = 0x212000 + (base & 0x7F8) + 0x4000
+    if parts: return dict(code=code, calls=calls, irq=irq, W=W, stack=base + 0x2800, fastb=fastb, cop=cop if system else [])
     asm = f'''	.section .vectors,"ax"
 {vec}
 	.section .romc,"ax"
@@ -239,23 +256,10 @@ main:	move.w #0x2000,%sr
 	move.w #1,0xdff180
 	bra .Lm
 	.section .fastb,"ax"
-irq:	movem.l %d0-%d3/%a0-%a1,-(%sp)
-	lea {W[0]},%a0
-	addq.l #1,{base+0x3000}
-	move.l (%a0),%d0
-	add.l %d0,{base+0x3004}
-	lea {base+0x3010},%a1
-	moveq #6,%d2
-.Li:	move.l (%a1),%d3
-	add.l %d2,%d3
-	move.l %d3,(%a1)+
-	dbra %d2,.Li
-	move.w #0x7fff,0xdff09c
-	movem.l (%sp)+,%d0-%d3/%a0-%a1
-	rte
+{irq}
 {code}
 '''
-    build(out, asm, fastb=0x212000 + (base & 0x7F8) + 0x4000, reset=system, copper=system)
+    build(out, asm, fastb=fastb, reset=system, copper=system)
 
 
 # ---------------------------------------------------------------------------- self-modifying code
