@@ -1,5 +1,6 @@
 # Sourced by the full-system and standalone Fast RAM tests from rtl/
-if [ ! -f "$O/tg68.v" ]; then       # TG68K: VHDL -> Verilog, with lower-case ports
+# The result stays in $O until the VHDL changes, or another checkout is tested there
+if [ ! -f "$O/tg68.v" ] || [ "$(cat "$O/tg68.sum" 2>/dev/null)" != "$(cat tg68k/*.vhd | cksum)" ]; then       # TG68K: VHDL -> Verilog, with lower-case ports
   G="--std=08 -frelaxed -fsynopsys --workdir=$O/gh"
   ghdl -a $G tg68k/TG68K_Pack.vhd tg68k/TG68K_ALU.vhd tg68k/TG68K_MMU030.vhd tg68k/TG68KdotC_Kernel.vhd 2> "$O/gh.log"
   (cd "$O" && ghdl --synth $G --latches --out=verilog -gsr_read=2 -gvbr_stackframe=2 -gextaddr_mode=2 -gmul_mode=2 -gdiv_mode=2 -gbitfield=2 TG68KdotC_Kernel 2> synth.log) | sed -E 's/\bTG68KdotC_Kernel\b/tg68_core/g' > "$O/tg68.v"
@@ -12,4 +13,5 @@ s += "module TG68KdotC_Kernel #(parameter sr_read=2,vbr_stackframe=2,extaddr_mod
      ",".join(".%s(%s)" % (n, "1'b0" if n == 'berr' else n.lower()) for d, r, n in p) + ");\nendmodule\n"
 open(sys.argv[1], "w").write(s)
 P
+  cat tg68k/*.vhd | cksum > "$O/tg68.sum"
 fi
