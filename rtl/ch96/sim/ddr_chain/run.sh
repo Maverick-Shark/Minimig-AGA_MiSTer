@@ -21,7 +21,7 @@ if cmp -s "$R/rtl/ch96/ddr_pipe.sv" "$O/nohold/ddr_pipe.sv"; then die "fault 2 n
 build() {  # variant, ddr_pipe source
 	verilator --binary --timing -j 0 -Wno-fatal -Wno-lint -Wno-style -Wno-TIMESCALEMOD \
 	  +define+MISTER_CHAMELEON96=1 -I"$O/$1" --top-module tb_ddr_chain -Mdir "$O/$1/v" -o vchain \
-	  "$H/tb_ddr_chain.sv" "$2" "$R/rtl/sim/system/sim_lib/dpram.sv" "$R/rtl/sim/system/ddr3_model.sv" \
+	  "$H/tb_ddr_chain.sv" "$2" "$H/dpram.sv" "$R/rtl/sim/system/ddr3_model.sv" \
 	  "$R/rtl/cpu_cache_new.v" "$R/rtl/ddram_ctrl.v" "$R/rtl/A2065/a2065_ddram_arbiter.v" \
 	  > "$O/$1/build.log" 2>&1 || { grep -m9 -A3 '%Error' "$O/$1/build.log"; die "build of '$1'"; }
 }
