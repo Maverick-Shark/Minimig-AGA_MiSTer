@@ -1,6 +1,8 @@
 name: ch96
 
 on:
+  schedule:
+    - cron: '35 1 * * *'          #  Every night at 1:35 (GMT)
   workflow_dispatch:
   push:
     branches: [ch96_chip]
@@ -13,7 +15,7 @@ jobs:
   ch96:
     uses: teiram/Template_MiSTer_ch96/.github/workflows/ch96-core.yml@master
     with:
-      revision: Minimig_chip
-      core: Minimig-AGA-Chip
+      revision: Minimig_chip      # .qsf to build (without extension)
+      core: Minimig-AGA           # -> releases/Minimig-AGA_AAAAMMDD_ch96_chip.rbf
       branch: ch96_chip
-      update_submodules: false
+      update_submodules: true
