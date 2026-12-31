@@ -637,6 +637,9 @@ chipdma_arb chipdma_arb
 
 wire [15:0] ram_dout2;
 wire        ram_ready2;
+`ifdef MISTER_CHAMELEON96
+wire        blt_barrier_req_q;    // the blitter's barrier, once its writes have left low_pipe
+`endif
 
 ddram_ctrl ram2
 (
@@ -667,7 +670,11 @@ ddram_ctrl ram2
 	.mem2_byteenable   (mem2_byteenable),
 	.mem2_write        (mem2_write),
 	.mem2_waitrequest  (mem2_waitrequest),
+`ifdef MISTER_CHAMELEON96
+	.blt_barrier_req   (blt_barrier_req_q),
+`else
 	.blt_barrier_req   (rtg_blt_barrier_req),
+`endif
 	.blt_barrier_ack   (rtg_blt_barrier_ack),
 
 	.cpuWR        (ram_din         ),
@@ -730,14 +737,31 @@ wire [63:0] low2_writedata, low2_readdata;
 wire        low2_readdatavalid, low2_waitrequest;
 
 `ifdef MISTER_CHAMELEON96
+// Register stages before and after rtg_arb (ddr_pipe.sv): without them the three arbiters' choice
+// and wait signals make one long path at clk_114.
+wire [28:0] lowp_address;
+wire  [7:0] lowp_burstcount, lowp_byteenable;
+wire        lowp_read, lowp_write, lowp_waitrequest, lowp_wr_pending;
+wire [63:0] lowp_writedata;
+
+ddr_pipe low_pipe
+(
+	.clk(clk_114), .rst(reset_d),
+	.s_address(low2_address), .s_burstcount(low2_burstcount), .s_read(low2_read), .s_write(low2_write),
+	.s_writedata(low2_writedata), .s_byteenable(low2_byteenable), .s_waitrequest(low2_waitrequest),
+	.m_address(lowp_address), .m_burstcount(lowp_burstcount), .m_read(lowp_read), .m_write(lowp_write),
+	.m_writedata(lowp_writedata), .m_byteenable(lowp_byteenable), .m_waitrequest(lowp_waitrequest),
+	.wr_pending(lowp_wr_pending)
+);
+
 // Kickstart goes before the network card and the drive sounds
 a2065_ddram_arbiter rom_arb
 (
 	.clk(clk_114), .rst(reset_d),
 	.m0_address(romm_address), .m0_burstcount(romm_burstcount), .m0_read(romm_read), .m0_readdata(romm_readdata), .m0_readdatavalid(romm_readdatavalid),
 	.m0_writedata(romm_writedata), .m0_byteenable(romm_byteenable), .m0_write(romm_write), .m0_waitrequest(romm_waitrequest),
-	.m1_address(low2_address), .m1_burstcount(low2_burstcount), .m1_read(low2_read), .m1_readdata(low2_readdata), .m1_readdatavalid(low2_readdatavalid),
-	.m1_writedata(low2_writedata), .m1_byteenable(low2_byteenable), .m1_write(low2_write), .m1_waitrequest(low2_waitrequest),
+	.m1_address(lowp_address), .m1_burstcount(lowp_burstcount), .m1_read(lowp_read), .m1_readdata(low2_readdata), .m1_readdatavalid(low2_readdatavalid),
+	.m1_writedata(lowp_writedata), .m1_byteenable(lowp_byteenable), .m1_write(lowp_write), .m1_waitrequest(lowp_waitrequest),
 	.s_address(mem2_address), .s_burstcount(mem2_burstcount), .s_read(mem2_read), .s_readdata(mem2_readdata), .s_readdatavalid(mem2_readdatavalid),
 	.s_writedata(mem2_writedata), .s_byteenable(mem2_byteenable), .s_write(mem2_write), .s_waitrequest(mem2_waitrequest)
 );
@@ -783,6 +807,23 @@ a2065_ddram_arbiter dsnd_arb
 	.s_waitrequest   (io_mem_waitrequest)
 );
 
+`ifdef MISTER_CHAMELEON96
+wire [28:0] iop_address;
+wire  [7:0] iop_burstcount, iop_byteenable;
+wire        iop_read, iop_write, iop_waitrequest;
+wire [63:0] iop_writedata;
+
+ddr_pipe io_pipe
+(
+	.clk(clk_114), .rst(reset_d),
+	.s_address(io_mem_address), .s_burstcount(io_mem_burstcount), .s_read(io_mem_read), .s_write(io_mem_write),
+	.s_writedata(io_mem_writedata), .s_byteenable(io_mem_byteenable), .s_waitrequest(io_mem_waitrequest),
+	.m_address(iop_address), .m_burstcount(iop_burstcount), .m_read(iop_read), .m_write(iop_write),
+	.m_writedata(iop_writedata), .m_byteenable(iop_byteenable), .m_waitrequest(iop_waitrequest),
+	.wr_pending()
+);
+`endif
+
 wire [28:0] rtg_mem_address;
 wire [7:0]  rtg_mem_burstcount, rtg_mem_byteenable;
 wire        rtg_mem_read, rtg_mem_write;
@@ -794,6 +835,17 @@ a2065_ddram_arbiter #(.FAIR(1)) rtg_arb
 	.clk             (clk_114),
 	.rst             (reset_d),
 
+`ifdef MISTER_CHAMELEON96
+	.m0_address      (iop_address),
+	.m0_burstcount   (iop_burstcount),
+	.m0_read         (iop_read),
+	.m0_readdata     (io_mem_readdata),
+	.m0_readdatavalid(io_mem_readdatavalid),
+	.m0_writedata    (iop_writedata),
+	.m0_byteenable   (iop_byteenable),
+	.m0_write        (iop_write),
+	.m0_waitrequest  (iop_waitrequest),
+`else
 	.m0_address      (io_mem_address),
 	.m0_burstcount   (io_mem_burstcount),
 	.m0_read         (io_mem_read),
@@ -803,6 +855,7 @@ a2065_ddram_arbiter #(.FAIR(1)) rtg_arb
 	.m0_byteenable   (io_mem_byteenable),
 	.m0_write        (io_mem_write),
 	.m0_waitrequest  (io_mem_waitrequest),
+`endif
 
 	.m1_address      (rtg_mem_address),
 	.m1_burstcount   (rtg_mem_burstcount),
@@ -850,6 +903,9 @@ wire [31:0] rtg_blt_src, rtg_blt_dst;
 wire [31:0] rtg_blt_arg0, rtg_blt_arg1, rtg_blt_aux0, rtg_blt_aux1;
 wire  [3:0] rtg_blt_op;
 wire        rtg_blt_barrier_req, rtg_blt_barrier_ack;
+`ifdef MISTER_CHAMELEON96
+assign blt_barrier_req_q = rtg_blt_barrier_req & ~lowp_wr_pending;
+`endif
 
 // fastchip is working on CPU clock.
 // Only high performance 68020 devices are inside

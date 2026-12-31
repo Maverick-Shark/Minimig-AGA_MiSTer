@@ -44,6 +44,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/ch96/clocks_ch96.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/ch96/chipram_ch96.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/ch96/chipram_top_ch96.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/ch96/rom_ch96.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/ch96/ddr_pipe.sv
 # fixed placement of the PSRAM pad-facing registers (template/sys/psram/README.md)
 source template/sys/psram/psram_place.tcl
 psram_place "emu:emu|chipram_top_ch96:chipram|psram_pair:pair|psram:psram1" "emu:emu|chipram_top_ch96:chipram|psram_pair:pair|psram:psram2"

@@ -58,6 +58,18 @@ jobs:
           test "$(grep -c 'RESULT: ' ours.txt)" = 6
           diff his.txt ours.txt && echo "identical to teiram's tree"
 
+  sim-memory:
+    # V2: the DDR3 arbiters and register stages as Minimig.sv wires them, before the real memory
+    # controller; two deliberately broken copies must fail
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Verilator
+        run: sudo apt-get update -q && sudo apt-get install -y -q verilator
+      - name: Memory wiring
+        run: bash rtl/ch96/sim/ddr_chain/run.sh "$RUNNER_TEMP/chain" | tee chain.txt
+
   sim-system:
     # V2: teiram's full-system tests (chipset + fx68k + TG68K, then chip RAM on PSRAM models)
     runs-on: ubuntu-24.04

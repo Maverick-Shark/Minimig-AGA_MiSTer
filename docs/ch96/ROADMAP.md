@@ -56,7 +56,8 @@ Load the RBF, start the freshly built Linux program, press F12. Settings first: 
 
 ## Step 4 — Timing margin
 
-teiram's build has very little margin (+0.048 ns in PAL; NTSC needs a bit more than it has).
+teiram's build has very little margin (+0.048 ns in PAL; NTSC needs a bit more than it has). In this fork the
+DDR3 arbiter chain failed first; `rtl/ch96/ddr_pipe.sv` puts register stages into it.
 
 - V1: no constraint in `Minimig_ch96.sdc` matches nothing.
 - V2: Quartus 17.1 and CI: positive slack for PAL and NTSC, setup and hold.

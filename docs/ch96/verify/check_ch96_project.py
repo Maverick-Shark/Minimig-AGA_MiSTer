@@ -16,6 +16,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), 
 UPSTREAM = '7251946'      # MiSTer-devel commit this branch is based on
 HIS_BASE = '7a138eb'      # MiSTer-devel commit teiram's port starts from
 HIS_TIP = '745310f'       # teiram/Minimig-AGA_MiSTer_ch96
+MERGED = '8123646'        # this branch with his port merged, before later changes to Minimig.sv
 TEMPLATE_PIN = 'ea9aebce630a3c7821c459d023d6537d10c41658'
 TEMPLATE_URL = 'https://github.com/teiram/Template_MiSTer_ch96.git'
 MACROS = {'MISTER_CHAMELEON96', 'MISTER_FB', 'MISTER_FB_PALETTE', 'MISTER_DISABLE_ALSA'}
@@ -197,18 +198,20 @@ def main():
 
     # G. the merge carries teiram's changes unmodified, apart from the reviewed exceptions
     adapted = {'Minimig_ch96.qsf', 'Minimig_ch96.sdc', 'files_ch96.qip', 'rtl/ch96/README.md'}
-    dropped = {'releases/Minimig_20261226_ch96.rbf', '.github/workflows/ch96.yml'}
+    dropped = {'releases/Minimig_20261226_ch96.rbf'}
+    theirs = {'.github/workflows/ch96.yml'}                    # added by the user (8123646)
     his = git('diff', '--name-only', HIS_BASE, HIS_TIP).split()
     check(len(his) > 30, 'teiram change list: only %d files' % len(his))
     for f in his:
         if f in dropped:
             check(not os.path.exists(os.path.join(ROOT, f)), f + ' should have been removed')
-        elif f == 'template' or f in adapted:
+        elif f == 'template' or f in adapted or f in theirs:
             continue
         elif not git('diff', '--name-only', HIS_TIP, 'HEAD', '--', f).strip():
             check(True, f)
         else:
-            a, b = diff_lines(HIS_BASE, HIS_TIP, f), diff_lines(UPSTREAM, 'HEAD', f)
+            tip = MERGED if f == 'Minimig.sv' else 'HEAD'    # later Minimig.sv changes: section J
+            a, b = diff_lines(HIS_BASE, HIS_TIP, f), diff_lines(UPSTREAM, tip, f)
             only_his, only_ours = a - b, b - a
             if f == 'Minimig.sv':                        # only the include of emu_ports.vh differs
                 only_his = [l for l in only_his if not re.match(
@@ -223,6 +226,7 @@ def main():
     check(not removed, 'sys/: upstream lines removed or changed: %s' % removed[:3])
 
     # I. old bring-up files are gone, no conflict markers
+    # (section J below: the register stages in the memory wiring)
     for f in ('rtl/ch96_diag.sv', 'rtl/ch96_pll_ctrl.sv', 'rtl/ch96_pll_plan.vh', 'rtl/pll_ch96.v',
               'rtl/pll_ch96.qip', 'rtl/sim/ch96_pll/run.sh'):
         check(not os.path.exists(os.path.join(ROOT, f)), f + ': old bring-up file still present')
@@ -230,6 +234,21 @@ def main():
     for f in changed:
         if os.path.isfile(os.path.join(ROOT, f)) and not f.endswith('.rbf'):
             check(not re.search(r'(?m)^(<<<<<<< |>>>>>>> )', read(f)), f + ': merge conflict marker')
+
+    # J. register stages (ddr_pipe) on both sides of rtg_arb; the DE10-Nano wiring is unchanged
+    check('rtl/ch96/ddr_pipe.sv' in files, 'files_ch96.qip: rtl/ch96/ddr_pipe.sv missing')
+    top = ' '.join(live['Minimig.sv'].split())
+    for needle in ('ddr_pipe low_pipe', 'ddr_pipe io_pipe', '.wr_pending(lowp_wr_pending)',
+                   'assign blt_barrier_req_q = rtg_blt_barrier_req & ~lowp_wr_pending;',
+                   '.blt_barrier_req (blt_barrier_req_q),', '.m1_address(lowp_address)',
+                   '.m1_waitrequest(lowp_waitrequest)', '.m0_address (iop_address),',
+                   '.m0_read (iop_read),', '.m0_write (iop_write),', '.m0_waitrequest (iop_waitrequest),',
+                   '.s_waitrequest(low2_waitrequest)', '.s_waitrequest(io_mem_waitrequest)'):
+        check(needle in top, 'Minimig.sv: "%s" not active on the Chameleon96' % needle)
+    de10_macros = MACROS - {'MISTER_CHAMELEON96'}
+    was = preprocess(git('show', MERGED + ':Minimig.sv'), de10_macros).split()
+    now = preprocess(read('Minimig.sv'), de10_macros).split()
+    check(was == now, 'Minimig.sv: the DE10-Nano build differs from ' + MERGED)
 
     # J. roadmap: every step states its three verifications
     steps = re.split(r'(?m)^## Step ', read('docs/ch96/ROADMAP.md'))[1:]
