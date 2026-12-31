@@ -288,7 +288,9 @@ always @(posedge clk_114) if (!reset_d) begin
 end
 
 // ---------------------------------------------------------------- CPU (fast RAM, ddram_ctrl's own port)
-localparam [28:1] CPU_BASE = 28'h03800000;
+// Zorro III: DDR3 byte $10000000 up (ddram_ctrl), away from the four regions above. ($03800000, which
+// rtl/sim/rtg_ddr uses, is the RTG memory on the Chameleon96.)
+localparam [28:1] CPU_BASE = 28'h04000000;
 logic [15:0] cpu_shadow [int];
 int          cpu_done = 0;
 
