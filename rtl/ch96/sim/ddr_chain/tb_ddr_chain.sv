@@ -191,6 +191,7 @@ assign rtg_blt_barrier_req = bl_bar;
 always @(posedge clk_114) if (!reset_d) begin
 	// the barrier as ddram_ctrl sees it: all earlier writes must be in already
 	bar_d <= blt_barrier_req_q;
+	if (blt_barrier_req_q && !bar_d) bar_t = $time;
 	if (blt_barrier_req_q && !bar_d && mc_beats != bl_beats)
 		$fatal(1, "barrier before the blitter's writes: %0d of %0d beats in", mc_beats, bl_beats);
 	if (mem2_write && !mem2_waitrequest && mem2_address[28:16] == BL[28:16]) mc_beats <= mc_beats + 1;
@@ -214,7 +215,7 @@ always @(posedge clk_114) if (!reset_d) begin
 			if (bl_left == 1) begin
 				bl_wr <= 0;
 				bl_done++;
-				if (rnd(8) == 0) bl_bar <= 1;                 // end of a blit: barrier at once
+				if (rnd(8) == 0 && !nobar) bl_bar <= 1;                 // end of a blit: barrier at once
 			end
 			else begin
 				bl_left <= bl_left - 1;
@@ -293,6 +294,10 @@ end
 localparam [28:1] CPU_BASE = 28'h04000000;
 logic [15:0] cpu_shadow [int];
 int          cpu_done = 0;
+time         cpu_wt [int];
+time         bar_t = 0;
+bit          nobar;
+initial      nobar = $test$plusargs("nobar") != 0;
 
 task automatic cpu_access(input [28:1] a, input bit write, input [15:0] value, output [15:0] got);
 	@(negedge clk_114);
@@ -316,10 +321,14 @@ initial begin : cpu_traffic
 			automatic logic [15:0] v = 16'($urandom);
 			cpu_access(CPU_BASE + 28'(i), 1'b1, v, got);
 			cpu_shadow[i] = v;
+			cpu_wt[i] = $time;
 		end
 		else begin
 			cpu_access(CPU_BASE + 28'(i), 1'b0, 16'd0, got);
-			if (got != cpu_shadow[i]) $fatal(1, "cpu: read %h got %h, expected %h", i, got, cpu_shadow[i]);
+			if (got != cpu_shadow[i])
+				$fatal(1, "cpu: read %h got %h, expected %h; DDR3 %h; barrier state %0d, clear %b, init done %b; written %0t, barrier %0t",
+				       i, got, cpu_shadow[i], ddr.mem[longint'(29'h02000000 + 29'(i >> 2))], ram2.barrier_state,
+				       ram2.blt_cache_clr, ram2.cache_init_done, cpu_wt[i], bar_t);
 		end
 		cpu_done++;
 		repeat (rnd(12)) @(negedge clk_114);
@@ -346,7 +355,7 @@ initial begin
 	verify(MB, MB_WORDS, "mailbox");
 	verify(BL, BL_WORDS, "blitter");
 	verify(RM, RM_WORDS, "rom");
-	if (barriers < 50) $fatal(1, "only %0d barriers", barriers);
+	if (!nobar && barriers < 50) $fatal(1, "only %0d barriers", barriers);
 	$display("DDR chain: PASS  mailbox %0d, drive sounds %0d, blitter %0d, rom %0d, cpu %0d operations, %0d barriers, %0t",
 	         mb_done, ds_done, bl_done, rm_done, cpu_done, barriers, $time);
 	$finish;

@@ -29,7 +29,22 @@ build real   "$R/rtl/ch96/ddr_pipe.sv"
 build nogate "$R/rtl/ch96/ddr_pipe.sv"
 build nohold "$O/nohold/ddr_pipe.sv"
 
-for s in 1 2 3 4; do echo "-- seed $s"; "$O/real/v/vchain" +verilator+seed+$s; done
+# temporary diagnosis: the same wiring without the register stages, and without barriers
+mkdir -p "$O/bypass"; cp "$O/real/chain.vh" "$O/bypass/chain.vh"
+cat > "$O/bypass/ddr_pipe.sv" <<'EOT'
+module ddr_pipe(input wire clk, input wire rst, input wire [28:0] s_address, input wire [7:0] s_burstcount,
+	input wire s_read, input wire s_write, input wire [63:0] s_writedata, input wire [7:0] s_byteenable, output wire s_waitrequest,
+	output wire [28:0] m_address, output wire [7:0] m_burstcount, output wire m_read, output wire m_write,
+	output wire [63:0] m_writedata, output wire [7:0] m_byteenable, input wire m_waitrequest, output wire wr_pending);
+	assign {m_address, m_burstcount, m_read, m_write, m_writedata, m_byteenable} = {s_address, s_burstcount, s_read, s_write, s_writedata, s_byteenable};
+	assign s_waitrequest = m_waitrequest, wr_pending = 1'b0;
+endmodule
+EOT
+build bypass "$O/bypass/ddr_pipe.sv"
+for s in 1 2 3 4 5 6 7 8; do
+	for v in real bypass; do echo "-- seed $s, $v: $("$O/$v/v/vchain" +verilator+seed+$s 2>&1 | grep -E 'PASS|Fatal' | cut -c1-400)"; done
+	echo "-- seed $s, real, no barriers: $("$O/real/v/vchain" +verilator+seed+$s +nobar 2>&1 | grep -E 'PASS|Fatal' | cut -c1-400)"
+done
 for f in nogate nohold; do
 	if "$O/$f/v/vchain" +verilator+seed+1 > "$O/$f/run.log" 2>&1; then die "the broken copy '$f' passes"; fi
 	echo "broken copy '$f' fails as it should: $(grep -v '^- ' "$O/$f/run.log" | head -2 | tr '\n' ' ' | cut -c1-220)"
