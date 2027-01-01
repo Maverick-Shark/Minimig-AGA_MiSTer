@@ -754,6 +754,15 @@ ddr_pipe low_pipe
 	.wr_pending(lowp_wr_pending)
 );
 
+// The port's read data comes straight from the HPS (f2sdram), with little time to spare at clk_114,
+// and all three arbiters count it: registered once here, for all of them.
+reg  [63:0] rsp_readdata;
+reg         rsp_readdatavalid;
+always @(posedge clk_114) begin
+	rsp_readdata      <= mem2_readdata;
+	rsp_readdatavalid <= mem2_readdatavalid & ~reset_d;
+end
+
 // Kickstart goes before the network card and the drive sounds
 a2065_ddram_arbiter rom_arb
 (
@@ -762,7 +771,7 @@ a2065_ddram_arbiter rom_arb
 	.m0_writedata(romm_writedata), .m0_byteenable(romm_byteenable), .m0_write(romm_write), .m0_waitrequest(romm_waitrequest),
 	.m1_address(lowp_address), .m1_burstcount(lowp_burstcount), .m1_read(lowp_read), .m1_readdata(low2_readdata), .m1_readdatavalid(low2_readdatavalid),
 	.m1_writedata(lowp_writedata), .m1_byteenable(lowp_byteenable), .m1_write(lowp_write), .m1_waitrequest(lowp_waitrequest),
-	.s_address(mem2_address), .s_burstcount(mem2_burstcount), .s_read(mem2_read), .s_readdata(mem2_readdata), .s_readdatavalid(mem2_readdatavalid),
+	.s_address(mem2_address), .s_burstcount(mem2_burstcount), .s_read(mem2_read), .s_readdata(rsp_readdata), .s_readdatavalid(rsp_readdatavalid),
 	.s_writedata(mem2_writedata), .s_byteenable(mem2_byteenable), .s_write(mem2_write), .s_waitrequest(mem2_waitrequest)
 );
 `else
@@ -1671,7 +1680,11 @@ drive_sounds drive_sounds
 	.ddr_addr(dsnd_addr),
 	.ddr_rd(dsnd_rd),
 	.ddr_busy(dsnd_busy),
+`ifdef MISTER_CHAMELEON96
+	.ddr_dout(io_mem_readdata),   // registered, as dsnd_ready is (see rom_arb)
+`else
 	.ddr_dout(DDRAM_DOUT),
+`endif
 	.ddr_dout_ready(dsnd_ready)
 );
 

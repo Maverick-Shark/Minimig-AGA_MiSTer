@@ -158,8 +158,8 @@ assign dsnd_rd   = ds_rd;
 always @(posedge clk_114) if (!reset_d) begin
 	if (dsnd_ready) begin
 		if (!ds_wait) $fatal(1, "drive sounds: data they did not ask for");
-		if (ddram_dout != expected(ds_a))                 // Minimig.sv feeds them DDRAM_DOUT
-			$fatal(1, "drive sounds: read %h got %h, expected %h", ds_a, ddram_dout, expected(ds_a));
+		if (io_mem_readdata != expected(ds_a))            // what Minimig.sv feeds them
+			$fatal(1, "drive sounds: read %h got %h, expected %h", ds_a, io_mem_readdata, expected(ds_a));
 		ds_wait <= 0;
 		ds_done++;
 	end

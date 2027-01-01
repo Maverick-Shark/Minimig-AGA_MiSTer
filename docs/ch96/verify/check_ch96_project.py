@@ -235,7 +235,7 @@ def main():
         if os.path.isfile(os.path.join(ROOT, f)) and not f.endswith('.rbf'):
             check(not re.search(r'(?m)^(<<<<<<< |>>>>>>> )', read(f)), f + ': merge conflict marker')
 
-    # J. register stages (ddr_pipe) on both sides of rtg_arb; the DE10-Nano wiring is unchanged
+    # J. register stages (ddr_pipe) on both sides of rtg_arb and on the read data; DE10-Nano wiring unchanged
     check('rtl/ch96/ddr_pipe.sv' in files, 'files_ch96.qip: rtl/ch96/ddr_pipe.sv missing')
     top = ' '.join(live['Minimig.sv'].split())
     for needle in ('ddr_pipe low_pipe', 'ddr_pipe io_pipe', '.wr_pending(lowp_wr_pending)',
@@ -243,7 +243,8 @@ def main():
                    '.blt_barrier_req (blt_barrier_req_q),', '.m1_address(lowp_address)',
                    '.m1_waitrequest(lowp_waitrequest)', '.m0_address (iop_address),',
                    '.m0_read (iop_read),', '.m0_write (iop_write),', '.m0_waitrequest (iop_waitrequest),',
-                   '.s_waitrequest(low2_waitrequest)', '.s_waitrequest(io_mem_waitrequest)'):
+                   '.s_waitrequest(low2_waitrequest)', '.s_waitrequest(io_mem_waitrequest)',
+                   '.s_readdata(rsp_readdata), .s_readdatavalid(rsp_readdatavalid)', '.ddr_dout(io_mem_readdata),'):
         check(needle in top, 'Minimig.sv: "%s" not active on the Chameleon96' % needle)
     de10_macros = MACROS - {'MISTER_CHAMELEON96'}
     was = preprocess(git('show', MERGED + ':Minimig.sv'), de10_macros).split()

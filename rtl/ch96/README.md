@@ -4,7 +4,8 @@ Maverick-Shark fork, branch `ch96-teiram`: this is teiram's design with three ch
 `sys_top` from this repository's `sys/` (Chameleon96 parts behind `MISTER_CHAMELEON96`, pads in `ch96/`),
 not `template/sys/ch96_top.sv`. `rtl/rtg_blit.v` (newer than teiram's base) keeps the RTG memory at
 $19000000. A register stage (`ddr_pipe.sv`) sits before and after `rtg_arb`, so the three DDR3 arbiters are
-not one long combinational path at 113.5 MHz (a command waits one clock in each, read data is not delayed);
+not one long combinational path at 113.5 MHz, and the read data of that port is registered once before
+them (a command waits one clock in each stage, read data one clock);
 `sim/ddr_chain/run.sh` simulates that wiring. The board status and test results below are teiram's, not from
 this fork.
 
