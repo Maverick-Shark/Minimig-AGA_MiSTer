@@ -7,7 +7,7 @@ on:
     - cron: '25 2 * * *'          # every night (UTC)
   workflow_dispatch:              # Actions > ch96 > Run workflow
   push:
-    branches: [ch96_new]
+    branches: [ch96-teiram]
     paths-ignore: ['releases/**', '**.md', 'docs/**']
 
 permissions:
