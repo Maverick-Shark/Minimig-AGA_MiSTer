@@ -168,7 +168,7 @@ jobs:
             quartus_sta -t docs/ch96/verify/ci_worst_paths.tcl Minimig_ch96 > sta_paths.log 2>&1 \
             || { tail -n 20 sta_paths.log; exit 0; }
           short() { sed -E 's/altera_pll_i\|//g; s/cyclonev_pll\|//g; s/output_counter\|//g; s/[A-Za-z0-9_]+:([A-Za-z0-9_]+)/\1/g; s/ +;/ ;/g'; }
-          for f in paths_slow_*.txt; do echo "== $f"; grep -E '^; *-[0-9]' "$f" | short | cut -c1-260 || true; done
+          for f in paths_slow_*.txt hold_slow_*.txt; do echo "== $f"; grep -E '^; *-[0-9]' "$f" | short | cut -c1-260 || true; done
           echo "== worst path, slow 100C"; [ -f worst_slow_100.txt ] && head -n 60 worst_slow_100.txt | short | cut -c1-200
           echo "== clocks"; grep -E 'divclk|h2f' clocks_slow_100.txt | short | cut -c1-120 | head -12 || true
 
