@@ -58,7 +58,9 @@ Load the RBF, start the freshly built Linux program, press F12. Settings first: 
 
 teiram's build has very little margin (+0.048 ns in PAL; NTSC needs a bit more than it has). In this fork the
 DDR3 arbiter chain failed first; `rtl/ch96/ddr_pipe.sv` puts register stages into it, and its read data
-is registered once as well.
+is registered once as well. The simulation of that wiring (`rtl/ch96/sim/ddr_chain`) also found that the
+first 8 bytes of Zorro III RAM could read as wrong data, because of a jump in the DDR3 address map that
+comes from teiram's port; `rtl/ddram_ctrl.v` is fixed.
 
 - V1: no constraint in `Minimig_ch96.sdc` matches nothing.
 - V2: Quartus 17.1 and CI: positive slack for PAL and NTSC, setup and hold.
