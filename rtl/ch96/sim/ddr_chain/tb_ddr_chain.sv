@@ -315,13 +315,32 @@ task automatic cpu_access(input [28:1] a, input bit write, input [15:0] value, o
 	cpu_state = 2'd0;
 endtask
 
+// No CPU access while the blitter's barrier clears the cache: that can leave stale lines (see above).
+task automatic cpu_hold_off;
+	while (!cpuclear && (bl_bar || ram2.barrier_state != 0 || !ram2.cache_init_done)) @(negedge clk_114);
+endtask
+
 initial begin : cpu_traffic
 	logic [15:0] got;
 	while (reset_d) @(negedge clk_114);
+	// Downwards to the first 8 bytes of Zorro III: line 1, then line 0. The DDR3 address map jumps
+	// there, so the controller must not fetch line 0 as the second word of a burst from the line below.
+	for (int i = 0; i < 8; i++) begin
+		automatic logic [15:0] v = 16'($urandom) | 16'h0001;    // not what empty DDR3 reads as
+		cpu_hold_off();
+		cpu_access(CPU_BASE + 28'(i), 1'b1, v, got);
+		cpu_shadow[i] = v;
+		cpu_wt[i] = $time;
+	end
+	for (int i = 4; i >= 0; i -= 4) begin
+		cpu_hold_off();
+		cpu_access(CPU_BASE + 28'(i), 1'b0, 16'd0, got);
+		if (got != cpu_shadow[i])
+			$fatal(1, "cpu: downward read of the start of Zorro III: word %0d got %h, expected %h", i, got, cpu_shadow[i]);
+	end
 	while (cpu_done < N_CPU) begin
 		automatic int i = rnd(256);
-		// No CPU access while the blitter's barrier clears the cache: that can leave stale lines (see above).
-		while (!cpuclear && (bl_bar || ram2.barrier_state != 0 || !ram2.cache_init_done)) @(negedge clk_114);
+		cpu_hold_off();
 		if (!cpu_shadow.exists(i) || rnd(2) == 0) begin
 			automatic logic [15:0] v = 16'($urandom);
 			cpu_access(CPU_BASE + 28'(i), 1'b1, v, got);

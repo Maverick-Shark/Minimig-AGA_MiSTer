@@ -1,13 +1,14 @@
 # Minimig on the Chameleon96 (work in progress)
 
-Maverick-Shark fork, branch `ch96-teiram`: this is teiram's design with three changes. The top level is
+Maverick-Shark fork, branch `ch96-teiram`: this is teiram's design with four changes. The top level is
 `sys_top` from this repository's `sys/` (Chameleon96 parts behind `MISTER_CHAMELEON96`, pads in `ch96/`),
 not `template/sys/ch96_top.sv`. `rtl/rtg_blit.v` (newer than teiram's base) keeps the RTG memory at
 $19000000. A register stage (`ddr_pipe.sv`) sits before and after `rtg_arb`, so the three DDR3 arbiters are
 not one long combinational path at 113.5 MHz, and the read data of that port is registered once before
-them (a command waits one clock in each stage, read data one clock);
-`sim/ddr_chain/run.sh` simulates that wiring. The board status and test results below are teiram's, not from
-this fork.
+them (a command waits one clock in each stage, read data one clock). `rtl/ddram_ctrl.v` no longer reads
+downwards from the first line of an 8 MB block: the DDR3 address translation jumps there, and the first
+8 bytes of Zorro III RAM could read as wrong data. `sim/ddr_chain/run.sh` simulates both. The board status
+and test results below are teiram's, not from this fork.
 
 Board status (Dec 26 2026): Kickstart 1.3 and Workbench 1.3 from floppy boot into the GUI; R-Type plays with
 sound and no graphic glitches; cold power-on works.

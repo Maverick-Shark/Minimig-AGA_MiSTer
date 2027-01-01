@@ -210,7 +210,7 @@ def main():
         elif not git('diff', '--name-only', HIS_TIP, 'HEAD', '--', f).strip():
             check(True, f)
         else:
-            tip = MERGED if f == 'Minimig.sv' else 'HEAD'    # later Minimig.sv changes: section J
+            tip = MERGED if f in ('Minimig.sv', 'rtl/ddram_ctrl.v') else 'HEAD'    # later changes: section J
             a, b = diff_lines(HIS_BASE, HIS_TIP, f), diff_lines(UPSTREAM, tip, f)
             only_his, only_ours = a - b, b - a
             if f == 'Minimig.sv':                        # only the include of emu_ports.vh differs
@@ -250,6 +250,12 @@ def main():
     was = preprocess(git('show', MERGED + ':Minimig.sv'), de10_macros).split()
     now = preprocess(read('Minimig.sv'), de10_macros).split()
     check(was == now, 'Minimig.sv: the DE10-Nano build differs from ' + MERGED)
+    # no downward two-word read across a jump in the Chameleon96 address map; DE10-Nano unchanged
+    needle = "cpu_below_sb <= (cpuAddr[28:3] == sb_last - 1'd1) && |cpuAddr[22:3];"
+    check(needle in ' '.join(live['rtl/ddram_ctrl.v'].split()), 'ddram_ctrl.v: "%s" not active' % needle)
+    was = preprocess(git('show', MERGED + ':rtl/ddram_ctrl.v'), de10_macros).split()
+    now = preprocess(read('rtl/ddram_ctrl.v'), de10_macros).split()
+    check(was == now, 'ddram_ctrl.v: the DE10-Nano build differs from ' + MERGED)
 
     # J. roadmap: every step states its three verifications
     steps = re.split(r'(?m)^## Step ', read('docs/ch96/ROADMAP.md'))[1:]

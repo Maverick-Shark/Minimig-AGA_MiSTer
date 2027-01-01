@@ -533,7 +533,14 @@ always @(posedge sysclk) begin
 	sb_on_cpu     <= (sb_a == cpuAddr[28:3]);
 	cpu_up        <= cpuAddr[28:3] + 1'd1;
 	cpu_dn        <= cpuAddr[28:3] - 1'd1;
+`ifdef MISTER_CHAMELEON96
+	// A downward read takes two DDR3 words, starting at the line below. The address translation
+	// further down jumps between 8 MB blocks (the line below Zorro III is not the DDR3 word below
+	// it), so never do that from the first line of a block.
+	cpu_below_sb  <= (cpuAddr[28:3] == sb_last - 1'd1) && |cpuAddr[22:3];
+`else
 	cpu_below_sb  <= (cpuAddr[28:3] == sb_last - 1'd1);
+`endif
 	cpu_up2       <= cpuAddr[28:3] + 2'd2;
 	cpu_dn2       <= cpuAddr[28:3] - 2'd2;
 end
