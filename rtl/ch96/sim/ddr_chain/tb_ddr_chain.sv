@@ -8,10 +8,8 @@
 //   - every read returns what its own region holds, and no master gets data it did not ask for;
 //   - every write reaches DDR3 with its byte enables;
 //   - the blitter's barrier reaches ddram_ctrl only after the blitter's earlier writes did;
+//   - the CPU reads back what it wrote, also while the barrier clears its cache;
 //   - nothing hangs.
-// Known, and older than the register stages (it also happens without them): a CPU access while the
-// barrier clears the cache can write back a tag read before the clear, and the CPU later reads stale
-// data (cpu_cache_new). The CPU model therefore waits out the clear; +cpuclear lets it run into it.
 
 module tb_ddr_chain;
 
@@ -299,9 +297,6 @@ logic [15:0] cpu_shadow [int];
 int          cpu_done = 0;
 time         cpu_wt [int];
 time         bar_t = 0;
-bit          cpuclear;
-initial      cpuclear = $test$plusargs("cpuclear") != 0;
-
 task automatic cpu_access(input [28:1] a, input bit write, input [15:0] value, output [15:0] got);
 	@(negedge clk_114);
 	cpu_addr = a;
@@ -315,11 +310,6 @@ task automatic cpu_access(input [28:1] a, input bit write, input [15:0] value, o
 	cpu_state = 2'd0;
 endtask
 
-// No CPU access while the blitter's barrier clears the cache: that can leave stale lines (see above).
-task automatic cpu_hold_off;
-	while (!cpuclear && (bl_bar || ram2.barrier_state != 0 || !ram2.cache_init_done)) @(negedge clk_114);
-endtask
-
 initial begin : cpu_traffic
 	logic [15:0] got;
 	while (reset_d) @(negedge clk_114);
@@ -327,20 +317,17 @@ initial begin : cpu_traffic
 	// there, so the controller must not fetch line 0 as the second word of a burst from the line below.
 	for (int i = 0; i < 8; i++) begin
 		automatic logic [15:0] v = 16'($urandom) | 16'h0001;    // not what empty DDR3 reads as
-		cpu_hold_off();
 		cpu_access(CPU_BASE + 28'(i), 1'b1, v, got);
 		cpu_shadow[i] = v;
 		cpu_wt[i] = $time;
 	end
 	for (int i = 4; i >= 0; i -= 4) begin
-		cpu_hold_off();
 		cpu_access(CPU_BASE + 28'(i), 1'b0, 16'd0, got);
 		if (got != cpu_shadow[i])
 			$fatal(1, "cpu: downward read of the start of Zorro III: word %0d got %h, expected %h", i, got, cpu_shadow[i]);
 	end
 	while (cpu_done < N_CPU) begin
 		automatic int i = rnd(256);
-		cpu_hold_off();
 		if (!cpu_shadow.exists(i) || rnd(2) == 0) begin
 			automatic logic [15:0] v = 16'($urandom);
 			cpu_access(CPU_BASE + 28'(i), 1'b1, v, got);

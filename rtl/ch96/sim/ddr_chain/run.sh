@@ -36,8 +36,6 @@ build nodown "$R/rtl/ch96/ddr_pipe.sv" "$O/nodown/ddram_ctrl.v"
 
 bad=0
 for s in 1 2 3 4 5 6 7 8; do echo "-- seed $s"; "$O/real/v/vchain" +verilator+seed+$s || bad=$((bad+1)); done
-n=0; for s in 1 2 3 4 5 6 7 8; do "$O/real/v/vchain" +verilator+seed+$s +cpuclear 2>&1 | grep -q 'cpu: read' && n=$((n+1)); done
-echo "known cache race (tb_ddr_chain.sv), with +cpuclear: seen in $n of 8 seeds (not a failure)"
 for f in nogate nohold nodown; do
 	if "$O/$f/v/vchain" +verilator+seed+1 > "$O/$f/run.log" 2>&1; then die "the broken copy '$f' passes"; fi
 	echo "broken copy '$f' fails as it should: $(grep -v '^- ' "$O/$f/run.log" | head -2 | tr '\n' ' ' | cut -c1-220)"
