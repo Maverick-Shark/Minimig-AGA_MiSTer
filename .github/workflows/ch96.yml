@@ -1,0 +1,27 @@
+name: ch96
+
+# Compiles this branch, ch96_cld, after every push to it. If the build passes rtl/ch96/check_timing.tcl
+# and the template's PSRAM placement check, its .rbf goes to releases/. If not, nothing is published and
+# the run's page says which clock failed.
+on:
+  # GitHub shows "Run workflow" only for workflows on the repository's default branch, currently MiSTer.
+  workflow_dispatch:
+  push:
+    branches: [ch96_cld]
+    paths-ignore: ['releases/**', '**.md', 'doc/**', 'docs/**', 'rtl/ch96/sim/**']
+
+permissions:
+  contents: write
+
+jobs:
+  ch96:
+    uses: teiram/Template_MiSTer_ch96/.github/workflows/ch96-core.yml@master
+    with:
+      revision: Minimig_ch96      # .qsf to compile
+      core: Minimig-AGA           # -> releases/Minimig-AGA_YYYYMMDD_ch96.rbf
+      branch: ch96_cld
+      # the Quartus version this branch was closed and measured with
+      quartus_image: theypsilon/quartus-lite-c5:17.1
+      # Always compile the branch as it is. A new template is taken by hand and tested first, as
+      # rtl/ch96/README.md says.
+      update_submodules: false

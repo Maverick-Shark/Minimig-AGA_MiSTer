@@ -200,6 +200,12 @@ With 17.1.0 Build 590 (Lite) and the `SEED` in the project the tightest path has
 over all eight corners from -40 to 100 °C. The build takes 81 % of the logic and 61 % of the block RAM. `SEED` 7
 passes as well, 2 misses by 0.3 ns.
 
+GitHub compiles this branch with the same version after every push, with
+[`ch96.yml`](../../.github/workflows/ch96.yml) and the template's workflow. It takes about 40 minutes. If both
+checks pass, the result is pushed to [`releases`](../../releases) as `Minimig-AGA_YYYYMMDD_ch96.rbf`, so pull
+before your next push. If one fails, nothing is published, and the page of the run under *Actions* says why.
+Changes that only touch documents, `releases` or `rtl/ch96/sim` do not start it.
+
 The PSRAM pins are HPS loan I/O, which Quartus does not time. In this build CE# and the data reach them 0.9 to
 1.8 ns after SCLK in the fast corner and 1.9 to 3.6 ns in the slow one. The data sheet asks for 2 to 3 ns of
 hold, so this is on the short side in a fast, cold chip. Launching half a clock later would leave 0 to 2.6 ns of
